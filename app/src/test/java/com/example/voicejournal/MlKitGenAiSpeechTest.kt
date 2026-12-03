@@ -11,6 +11,7 @@ import com.example.voicejournal.util.MlKitSessionOutcome
 import com.example.voicejournal.util.MlKitSpeechSession
 import com.example.voicejournal.util.SpeechRecognitionManager
 import com.example.voicejournal.util.combineMlKitTranscript
+import com.example.voicejournal.util.normalizeMlKitAudioLevel
 import com.example.voicejournal.util.runMlKitRecognitionSession
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
@@ -158,6 +159,74 @@ class MlKitGenAiSpeechTest {
         )
         assertTrue(stopCalled.get())
         assertTrue(closed.get())
+    }
+
+    @Test
+    fun runMlKitRecognitionSession_emitsLiveTranscriptAndNormalizedAudioLevels() = runBlocking {
+        val events = Channel<MlKitRecognitionEvent>(Channel.UNLIMITED)
+        val liveUpdates = mutableListOf<String>()
+        val levelUpdates = mutableListOf<Float>()
+        val fakeClient = FakeMlKitClient(
+            statusProvider = { MlKitModelStatus.AVAILABLE },
+            sessionFactory = {
+                FakeMlKitSession(
+                    events = events.receiveAsFlow(),
+                    onStop = { events.trySend(MlKitRecognitionEvent.Completed) }
+                )
+            }
+        )
+
+        val stopSignal = CompletableDeferred<Unit>()
+        val producer = launch {
+            events.send(MlKitRecognitionEvent.AudioLevel(0))
+            events.send(MlKitRecognitionEvent.PartialText("einkaufen"))
+            events.send(MlKitRecognitionEvent.AudioLevel(50))
+            events.send(MlKitRecognitionEvent.FinalText("einkaufen Milch."))
+            events.send(MlKitRecognitionEvent.AudioLevel(130))
+            events.send(MlKitRecognitionEvent.PartialText("Und Brot"))
+            events.send(MlKitRecognitionEvent.FinalText("Und Brot."))
+            stopSignal.complete(Unit)
+        }
+
+        val outcome = runMlKitRecognitionSession(
+            client = fakeClient,
+            locale = Locale.GERMANY,
+            maxRecordingTimeMs = 10_000L,
+            silenceTimeRequiredMs = 2_000L,
+            stopSignal = stopSignal,
+            onRecordingStopped = {},
+            onLiveTranscriptChanged = { liveUpdates.add(it) },
+            onAudioLevelChanged = { levelUpdates.add(it) }
+        )
+        producer.join()
+
+        assertEquals(MlKitSessionOutcome.Success("Einkaufen Milch. Und Brot."), outcome)
+        assertEquals(
+            listOf(
+                "Einkaufen",
+                "Einkaufen Milch.",
+                "Einkaufen Milch. Und Brot",
+                "Einkaufen Milch. Und Brot."
+            ),
+            liveUpdates
+        )
+        assertEquals(listOf(0f, 0.5f, 1f), levelUpdates)
+    }
+
+    @Test
+    fun audioLevelNormalization_clampsAcrossMlKitAndroidAndPcmInputs() {
+        assertEquals(0f, normalizeMlKitAudioLevel(-10), 0.0001f)
+        assertEquals(0.45f, normalizeMlKitAudioLevel(45), 0.0001f)
+        assertEquals(1f, normalizeMlKitAudioLevel(150), 0.0001f)
+
+        assertEquals(0f, SpeechRecognitionManager.normalizeAndroidRmsDb(-5f), 0.0001f)
+        assertEquals(0.5f, SpeechRecognitionManager.normalizeAndroidRmsDb(4f), 0.0001f)
+        assertEquals(1f, SpeechRecognitionManager.normalizeAndroidRmsDb(15f), 0.0001f)
+
+        assertEquals(0f, SpeechRecognitionManager.normalizePcmAmplitude(-100), 0.0001f)
+        assertEquals(0f, SpeechRecognitionManager.normalizePcmAmplitude(0), 0.0001f)
+        assertEquals(0.5f, SpeechRecognitionManager.normalizePcmAmplitude(6_000), 0.0001f)
+        assertEquals(1f, SpeechRecognitionManager.normalizePcmAmplitude(32_767), 0.0001f)
     }
 
     @Test

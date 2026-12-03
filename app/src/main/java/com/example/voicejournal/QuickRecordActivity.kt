@@ -19,6 +19,7 @@ import androidx.activity.viewModels
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -26,17 +27,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
@@ -141,6 +146,8 @@ class QuickRecordActivity : ComponentActivity() {
             VoicejournalTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val isRecording by speechRecognitionManager.isRecording.collectAsStateWithLifecycle()
+                val liveTranscript by speechRecognitionManager.liveTranscript.collectAsStateWithLifecycle()
+                val audioLevel by speechRecognitionManager.audioLevel.collectAsStateWithLifecycle()
                 var wasRecording by remember { mutableStateOf(false) }
 
                 val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
@@ -191,6 +198,8 @@ class QuickRecordActivity : ComponentActivity() {
                 QuickRecordScreen(
                     uiState = uiState,
                     isDeviceLocked = keyguardManager?.isKeyguardLocked == true,
+                    liveTranscript = liveTranscript,
+                    audioLevel = audioLevel,
                     onStopClicked = {
                         viewModel.onRecordingStoppedAwaitingResult()
                         speechRecognitionManager.stopListening()
@@ -317,6 +326,8 @@ class QuickRecordActivity : ComponentActivity() {
 internal fun QuickRecordScreen(
     uiState: QuickRecordUiState,
     isDeviceLocked: Boolean,
+    liveTranscript: String = "",
+    audioLevel: Float = 0f,
     onStopClicked: () -> Unit,
     onCancelClicked: () -> Unit,
     onRetryClicked: () -> Unit,
@@ -331,19 +342,20 @@ internal fun QuickRecordScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(24.dp),
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
         ) {
             ElevatedCard(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 400.dp),
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth(),
                 shape = RoundedCornerShape(28.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -352,38 +364,48 @@ internal fun QuickRecordScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     when (uiState) {
                         QuickRecordUiState.Listening -> {
-                            PulsingMicIndicator()
-                            Spacer(modifier = Modifier.height(20.dp))
+                            PulsingMicIndicator(audioLevel = audioLevel)
+                            Spacer(modifier = Modifier.height(14.dp))
                             Text(
                                 text = stringResource(R.string.quick_record_listening_title),
                                 style = MaterialTheme.typography.headlineSmall,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = stringResource(R.string.quick_record_listening_subtitle),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            if (liveTranscript.isNotBlank()) {
+                                LiveTranscriptPreview(transcript = liveTranscript)
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.quick_record_listening_subtitle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(18.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 OutlinedButton(
                                     onClick = onCancelClicked,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
-                                    Text(stringResource(R.string.quick_record_action_cancel))
+                                    Text(
+                                        text = stringResource(R.string.quick_record_action_cancel),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 Button(
                                     onClick = onStopClicked,
                                     modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.error,
                                         contentColor = MaterialTheme.colorScheme.onError
@@ -395,7 +417,11 @@ internal fun QuickRecordScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text(stringResource(R.string.quick_record_action_stop))
+                                    Text(
+                                        text = stringResource(R.string.quick_record_action_stop),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -416,6 +442,10 @@ internal fun QuickRecordScreen(
                                 style = MaterialTheme.typography.headlineSmall,
                                 textAlign = TextAlign.Center
                             )
+                            if (liveTranscript.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                LiveTranscriptPreview(transcript = liveTranscript)
+                            }
                             Spacer(modifier = Modifier.height(20.dp))
                             OutlinedButton(onClick = onCancelClicked) {
                                 Text(stringResource(R.string.quick_record_action_cancel))
@@ -611,32 +641,68 @@ internal fun QuickRecordScreen(
 }
 
 @Composable
-private fun PulsingMicIndicator() {
+private fun LiveTranscriptPreview(transcript: String) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(transcript) {
+        scrollState.animateScrollTo(scrollState.maxValue)
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 120.dp)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = transcript,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun PulsingMicIndicator(audioLevel: Float = 0f) {
     val transition = rememberInfiniteTransition(label = "micPulse")
-    val pulseScale by transition.animateFloat(
+    val idlePulseScale by transition.animateFloat(
         initialValue = 1f,
-        targetValue = 1.22f,
+        targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "micPulseScale"
     )
+    val animatedLevel by animateFloatAsState(
+        targetValue = audioLevel.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 120),
+        label = "micAudioLevel"
+    )
+    val haloScale = idlePulseScale + (animatedLevel * 0.28f)
+    val haloAlpha = 0.18f + (animatedLevel * 0.28f)
 
     Box(
-        modifier = Modifier.size(100.dp),
+        modifier = Modifier.size(96.dp),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(84.dp)
-                .scale(pulseScale)
+                .size(72.dp)
+                .scale(haloScale)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.2f))
+                .background(MaterialTheme.colorScheme.error.copy(alpha = haloAlpha))
         )
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(64.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.error),
             contentAlignment = Alignment.Center
@@ -644,7 +710,7 @@ private fun PulsingMicIndicator() {
             Icon(
                 painter = painterResource(id = R.drawable.ic_quick_record_mic),
                 contentDescription = null,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(32.dp),
                 tint = MaterialTheme.colorScheme.onError
             )
         }
@@ -658,6 +724,24 @@ private fun QuickRecordListeningPreview() {
         QuickRecordScreen(
             uiState = QuickRecordUiState.Listening,
             isDeviceLocked = true,
+            onStopClicked = {},
+            onCancelClicked = {},
+            onRetryClicked = {},
+            onCloseClicked = {},
+            onGrantPermissionClicked = {}
+        )
+    }
+}
+
+@Preview(name = "Listening Live Transcript", locale = "de")
+@Composable
+private fun QuickRecordListeningLivePreview() {
+    VoicejournalTheme {
+        QuickRecordScreen(
+            uiState = QuickRecordUiState.Listening,
+            isDeviceLocked = false,
+            liveTranscript = "Einkaufen Milch, Haferflocken und frische Äpfel für morgen früh",
+            audioLevel = 0.72f,
             onStopClicked = {},
             onCancelClicked = {},
             onRetryClicked = {},

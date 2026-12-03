@@ -92,6 +92,10 @@ class SpeechRecognitionManager(
     private val activeSessionId = AtomicLong(0L)
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+    private val _liveTranscript = MutableStateFlow("")
+    val liveTranscript: StateFlow<String> = _liveTranscript.asStateFlow()
+    private val _audioLevel = MutableStateFlow(0f)
+    val audioLevel: StateFlow<Float> = _audioLevel.asStateFlow()
 
     init {
         setupSpeechRecognizer()
@@ -104,6 +108,7 @@ class SpeechRecognitionManager(
                 override fun onResults(results: Bundle?) {
                     val sessionId = activeSessionId.getAndSet(0L)
                     _isRecording.value = false
+                    _audioLevel.value = 0f
                     if (sessionId == 0L) {
                         return
                     }
@@ -118,12 +123,16 @@ class SpeechRecognitionManager(
                         onError?.invoke(SpeechRecognizer.ERROR_NO_MATCH)
                         return
                     }
-                    onTextRecognized(HttpGoogleCloudSpeechClient.capitalizeFirstLetter(recognizedText))
+                    val formatted = HttpGoogleCloudSpeechClient.capitalizeFirstLetter(recognizedText)
+                    _liveTranscript.value = formatted
+                    onTextRecognized(formatted)
                 }
 
                 override fun onError(error: Int) {
                     val sessionId = activeSessionId.getAndSet(0L)
                     _isRecording.value = false
+                    _audioLevel.value = 0f
+                    _liveTranscript.value = ""
                     if (sessionId == 0L) {
                         return
                     }
@@ -132,14 +141,31 @@ class SpeechRecognitionManager(
 
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (activeSessionId.get() != 0L && _isRecording.value) {
+                        _audioLevel.value = normalizeAndroidRmsDb(rmsdB)
+                    }
+                }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
                     if (activeSessionId.get() != 0L) {
                         _isRecording.value = false
+                        _audioLevel.value = 0f
                     }
                 }
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (activeSessionId.get() == 0L) {
+                        return
+                    }
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (partial.isNotEmpty()) {
+                        _liveTranscript.value = HttpGoogleCloudSpeechClient.capitalizeFirstLetter(partial)
+                    }
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
         }
@@ -200,6 +226,7 @@ class SpeechRecognitionManager(
         if (_isRecording.value) {
             // For Google Cloud, setting _isRecording to false exits the PCM read loop cleanly.
             _isRecording.value = false
+            _audioLevel.value = 0f
             // For ML Kit GenAI, signal stopRecognition() so the recognizer flushes its final segment.
             activeMlKitStopSignal?.complete(Unit)
             // For Android SpeechRecognizer
@@ -220,6 +247,8 @@ class SpeechRecognitionManager(
     fun cancelListening() {
         activeSessionId.set(0L)
         _isRecording.value = false
+        _audioLevel.value = 0f
+        _liveTranscript.value = ""
         activeMlKitStopSignal?.complete(Unit)
         activeMlKitStopSignal = null
         // Keep recordingJob reference so a rapid subsequent startListening() can cancelAndJoin()
@@ -251,10 +280,13 @@ class SpeechRecognitionManager(
         activeMlKitStopSignal = null
         val sessionId = sessionCounter.incrementAndGet()
         activeSessionId.set(sessionId)
+        _liveTranscript.value = ""
+        _audioLevel.value = 0f
         _isRecording.value = true
         val speechRecognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -283,6 +315,8 @@ class SpeechRecognitionManager(
         activeSessionId.set(sessionId)
         val stopSignal = CompletableDeferred<Unit>()
         activeMlKitStopSignal = stopSignal
+        _liveTranscript.value = ""
+        _audioLevel.value = 0f
         _isRecording.value = true
 
         recordingJob = scope.launch(Dispatchers.IO) {
@@ -313,6 +347,17 @@ class SpeechRecognitionManager(
                     onRecordingStopped = {
                         if (activeSessionId.get() == sessionId) {
                             _isRecording.value = false
+                            _audioLevel.value = 0f
+                        }
+                    },
+                    onLiveTranscriptChanged = { transcript ->
+                        if (activeSessionId.get() == sessionId) {
+                            _liveTranscript.value = transcript
+                        }
+                    },
+                    onAudioLevelChanged = { level ->
+                        if (activeSessionId.get() == sessionId && _isRecording.value) {
+                            _audioLevel.value = level
                         }
                     }
                 )
@@ -325,6 +370,7 @@ class SpeechRecognitionManager(
                     is MlKitSessionOutcome.Success -> {
                         withContext(Dispatchers.Main) {
                             if (activeSessionId.compareAndSet(sessionId, 0L)) {
+                                _liveTranscript.value = outcome.transcript
                                 onTextRecognized(outcome.transcript)
                             }
                         }
@@ -345,6 +391,7 @@ class SpeechRecognitionManager(
                 }
                 if (activeSessionId.get() == sessionId || activeSessionId.get() == 0L) {
                     _isRecording.value = false
+                    _audioLevel.value = 0f
                 }
             }
         }
@@ -364,6 +411,8 @@ class SpeechRecognitionManager(
         val previousJob = recordingJob
         val sessionId = sessionCounter.incrementAndGet()
         activeSessionId.set(sessionId)
+        _liveTranscript.value = ""
+        _audioLevel.value = 0f
         _isRecording.value = true
         recordingJob = scope.launch(Dispatchers.IO) {
             previousJob?.cancelAndJoin()
@@ -421,20 +470,22 @@ class SpeechRecognitionManager(
                     if (read > 0) {
                         audioData.write(buffer, 0, read)
 
-                        var hasSound = false
+                        var maxAmplitude = 0
                         var i = 0
                         // Ensure i + 1 < read so odd byte counts never cause IndexOutOfBoundsException
                         while (i + 1 < read) {
                             val lowByte = buffer[i].toInt() and 0xFF
                             val highByte = buffer[i + 1].toInt()
                             val sample = ((highByte shl 8) or lowByte).toShort().toInt()
-                            if (abs(sample) > silenceThreshold) {
-                                hasSound = true
-                                break
+                            val amplitude = abs(sample)
+                            if (amplitude > maxAmplitude) {
+                                maxAmplitude = amplitude
                             }
                             i += 2
                         }
 
+                        _audioLevel.value = normalizePcmAmplitude(maxAmplitude)
+                        val hasSound = maxAmplitude > silenceThreshold
                         if (hasSound) {
                             lastSoundTime = System.currentTimeMillis()
                         } else if (System.currentTimeMillis() - lastSoundTime > silenceTimeRequired) {
@@ -454,6 +505,7 @@ class SpeechRecognitionManager(
                 return@launch
             } finally {
                 _isRecording.value = false
+                _audioLevel.value = 0f
                 audioRecord?.let { record ->
                     if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         try {
@@ -535,6 +587,8 @@ class SpeechRecognitionManager(
     private suspend fun dispatchErrorIfSessionActive(sessionId: Long, errorCode: Int) {
         withContext(Dispatchers.Main) {
             if (activeSessionId.compareAndSet(sessionId, 0L)) {
+                _audioLevel.value = 0f
+                _liveTranscript.value = ""
                 onError?.invoke(errorCode)
             }
         }
@@ -543,6 +597,8 @@ class SpeechRecognitionManager(
     fun destroy() {
         activeSessionId.set(0L)
         _isRecording.value = false
+        _audioLevel.value = 0f
+        _liveTranscript.value = ""
         activeMlKitStopSignal?.complete(Unit)
         activeMlKitStopSignal = null
         warmupJob?.cancel()
@@ -568,6 +624,7 @@ class SpeechRecognitionManager(
         private const val TAG = "SpeechRecognitionManager"
         const val GOOGLE_CLOUD_SAMPLE_RATE_HZ = 16_000
         private const val MLKIT_WARMUP_WAIT_TIMEOUT_MS = 500L
+        private const val PCM_PEAK_REFERENCE_AMPLITUDE = 12_000f
 
         const val ERROR_MLKIT_UNAVAILABLE = 1001
         const val ERROR_MLKIT_DOWNLOAD_FAILED = 1002
@@ -579,6 +636,14 @@ class SpeechRecognitionManager(
         const val ERROR_MLKIT_BACKGROUND_BLOCKED = 1008
         const val ERROR_MLKIT_CANCELLED = 1009
         const val ERROR_MLKIT_GENERIC = 1010
+
+        internal fun normalizeAndroidRmsDb(rmsdB: Float): Float =
+            ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+
+        internal fun normalizePcmAmplitude(peakAmplitude: Int): Float {
+            if (peakAmplitude <= 0) return 0f
+            return (peakAmplitude.toFloat() / PCM_PEAK_REFERENCE_AMPLITUDE).coerceIn(0f, 1f)
+        }
 
         internal fun parseGoogleSpeechTranscript(responseJson: String): String =
             HttpGoogleCloudSpeechClient.parseTranscript(responseJson)

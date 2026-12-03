@@ -90,6 +90,9 @@ internal fun combineMlKitTranscript(
     return parts.joinToString(" ").trim()
 }
 
+internal fun normalizeMlKitAudioLevel(level: Int): Float =
+    (level.coerceIn(0, 100) / 100f)
+
 internal suspend fun runMlKitRecognitionSession(
     client: MlKitGenAiSpeechClient,
     locale: Locale,
@@ -97,6 +100,8 @@ internal suspend fun runMlKitRecognitionSession(
     silenceTimeRequiredMs: Long,
     stopSignal: CompletableDeferred<Unit>,
     onRecordingStopped: () -> Unit,
+    onLiveTranscriptChanged: (String) -> Unit = {},
+    onAudioLevelChanged: (Float) -> Unit = {},
     clockMs: () -> Long = System::currentTimeMillis,
     silencePollIntervalMs: Long = 100L,
     stopFlushTimeoutMs: Long = 5_000L,
@@ -148,6 +153,17 @@ internal suspend fun runMlKitRecognitionSession(
     val lastSpeechActivityMs = AtomicLong(0L)
     var lastActivityKey = ""
 
+    fun emitLiveTranscript() {
+        val segmentsSnapshot = synchronized(committedSegments) { committedSegments.toList() }
+        val combined = combineMlKitTranscript(segmentsSnapshot, currentPartial.get())
+        val formatted = if (combined.isNotEmpty()) {
+            HttpGoogleCloudSpeechClient.capitalizeFirstLetter(combined)
+        } else {
+            ""
+        }
+        onLiveTranscriptChanged(formatted)
+    }
+
     try {
         coroutineScope {
             val requestStop = {
@@ -166,6 +182,7 @@ internal suspend fun runMlKitRecognitionSession(
                                 hasReceivedSpeech.set(true)
                                 lastSpeechActivityMs.set(clockMs())
                             }
+                            emitLiveTranscript()
                             true
                         }
                         is MlKitRecognitionEvent.FinalText -> {
@@ -177,9 +194,13 @@ internal suspend fun runMlKitRecognitionSession(
                                 lastSpeechActivityMs.set(clockMs())
                             }
                             currentPartial.set("")
+                            emitLiveTranscript()
                             true
                         }
-                        is MlKitRecognitionEvent.AudioLevel -> true
+                        is MlKitRecognitionEvent.AudioLevel -> {
+                            onAudioLevelChanged(normalizeMlKitAudioLevel(event.level))
+                            true
+                        }
                         MlKitRecognitionEvent.Completed -> false
                         is MlKitRecognitionEvent.Error -> {
                             if (event.errorCode != SpeechRecognitionManager.ERROR_MLKIT_CANCELLED ||

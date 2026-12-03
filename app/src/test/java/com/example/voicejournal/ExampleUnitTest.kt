@@ -166,6 +166,8 @@ class ExampleUnitTest {
         assertEquals(SpeechService.ANDROID, SpeechService.fromPrefValue("ANDROID"))
         assertEquals(SpeechService.GOOGLE_CLOUD, SpeechService.fromPrefValue("GOOGLE_CLOUD"))
         assertEquals(SpeechService.GOOGLE_CLOUD, SpeechService.fromPrefValue(" google_cloud "))
+        assertEquals(SpeechService.MLKIT_GENAI, SpeechService.fromPrefValue("MLKIT_GENAI"))
+        assertEquals(SpeechService.MLKIT_GENAI, SpeechService.fromPrefValue(" mlkit_genai "))
         assertEquals(SpeechService.ANDROID, SpeechService.fromPrefValue(null))
         assertEquals(SpeechService.ANDROID, SpeechService.fromPrefValue("UNKNOWN_PROVIDER"))
     }

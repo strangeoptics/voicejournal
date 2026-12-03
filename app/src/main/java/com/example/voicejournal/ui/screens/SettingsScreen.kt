@@ -17,10 +17,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -49,6 +52,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.example.voicejournal.MlKitModelUiState
 import com.example.voicejournal.R
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
@@ -71,6 +75,7 @@ fun SettingsScreen(
     silenceTimeRequired: Int,
     truncationLength: Int,
     isDeveloperModeEnabled: Boolean,
+    mlKitModelUiState: MlKitModelUiState = MlKitModelUiState.Checking,
     onGpsEnableChanged: (Boolean) -> Unit,
     onWebServerEnableChanged: (Boolean) -> Unit,
     onGpsIntervalChanged: (Int) -> Unit,
@@ -81,6 +86,8 @@ fun SettingsScreen(
     onSilenceTimeRequiredChanged: (Int) -> Unit,
     onTruncationLengthChanged: (Int) -> Unit,
     onDeveloperModeEnableChanged: (Boolean) -> Unit,
+    onRefreshMlKitStatus: () -> Unit = {},
+    onDownloadMlKitModel: () -> Unit = {},
     onBackPressed: () -> Unit
 ) {
     var apiKey by remember(currentApiKey) { mutableStateOf(currentApiKey) }
@@ -305,6 +312,131 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+
+                if (currentSpeechService == SpeechService.MLKIT_GENAI) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "ML Kit GenAI Offline-Modell",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            when (mlKitModelUiState) {
+                                MlKitModelUiState.Checking -> {
+                                    Text(
+                                        text = "Modellstatus wird geprüft…",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                MlKitModelUiState.Available -> {
+                                    Text(
+                                        text = "Bereit für Offline-Spracherkennung (On-Device über AICore).",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                MlKitModelUiState.Downloadable -> {
+                                    Text(
+                                        text = "Das On-Device-Sprachmodell muss einmalig per WLAN heruntergeladen werden.",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                                is MlKitModelUiState.Downloading -> {
+                                    val progressText = if (mlKitModelUiState.totalBytes > 0L) {
+                                        val percent = ((mlKitModelUiState.bytesDownloaded * 100L) /
+                                            mlKitModelUiState.totalBytes).coerceIn(0L, 100L)
+                                        "Modell wird heruntergeladen… $percent %"
+                                    } else {
+                                        "Modell wird heruntergeladen…"
+                                    }
+                                    Text(
+                                        text = progressText,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (mlKitModelUiState.totalBytes > 0L) {
+                                        val progress = (mlKitModelUiState.bytesDownloaded.toFloat() /
+                                            mlKitModelUiState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                        LinearProgressIndicator(
+                                            progress = { progress },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                                MlKitModelUiState.Unavailable -> {
+                                    Text(
+                                        text = "ML Kit GenAI wird auf diesem Gerät oder für diese Sprache nicht unterstützt.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                is MlKitModelUiState.Error -> {
+                                    Text(
+                                        text = mlKitModelUiState.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+
+                            if (mlKitModelUiState !is MlKitModelUiState.Checking &&
+                                mlKitModelUiState !is MlKitModelUiState.Downloading
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (mlKitModelUiState is MlKitModelUiState.Downloadable ||
+                                        mlKitModelUiState is MlKitModelUiState.Error
+                                    ) {
+                                        Button(onClick = onDownloadMlKitModel) {
+                                            Text("Modell herunterladen")
+                                        }
+                                    }
+                                    OutlinedButton(onClick = onRefreshMlKitStatus) {
+                                        Text("Status prüfen")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("Maximale Aufnahmedauer: ${maxRecordingSliderValue.roundToInt()} Sekunden")
+                    Slider(
+                        value = maxRecordingSliderValue,
+                        onValueChange = { maxRecordingSliderValue = it },
+                        onValueChangeFinished = {
+                            onMaxRecordingTimeChanged(maxRecordingSliderValue.roundToInt())
+                        },
+                        valueRange = 5f..60f,
+                        steps = 54
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("Automatisch stoppen nach Stille: ${silenceTimeSliderValue.roundToInt()} ms")
+                    Text(
+                        text = "Aktiv erst nach dem ersten gesprochenen Wort — kurze Denkpausen unterbrechen nicht.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = silenceTimeSliderValue,
+                        onValueChange = { silenceTimeSliderValue = it },
+                        onValueChangeFinished = {
+                            onSilenceTimeRequiredChanged(silenceTimeSliderValue.roundToInt())
+                        },
+                        valueRange = 500f..5000f,
+                        steps = 89
+                    )
                 }
 
                 if (currentSpeechService == SpeechService.GOOGLE_CLOUD) {

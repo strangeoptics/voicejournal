@@ -1,6 +1,6 @@
 [versions]
 agp = "9.5.1"
-kotlin = "2.2.10"
+kotlin = "2.4.0"
 coreKtx = "1.17.0"
 junit = "4.13.2"
 junitVersion = "1.3.0"
@@ -10,12 +10,13 @@ activityCompose = "1.11.0"
 composeBom = "2024.09.00"
 room = "2.8.3"
 ksp = "2.3.6"
-ktor = "2.3.11"
+ktor = "2.3.13"
 material3 = "1.4.0"
 kotlinxSerializationJson = "1.6.3"
 workRuntimeKtx = "2.9.0"
 playServicesLocation = "21.3.0"
 paging = "3.3.0"
+mlkitGenaiSpeechRecognition = "1.0.0-alpha2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -42,6 +43,7 @@ androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx"
 androidx-paging-runtime-ktx = { group = "androidx.paging", name = "paging-runtime-ktx", version.ref = "paging" }
 androidx-paging-compose = { group = "androidx.paging", name = "paging-compose", version.ref = "paging" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
+mlkit-genai-speech-recognition = { group = "com.google.mlkit", name = "genai-speech-recognition", version.ref = "mlkitGenaiSpeechRecognition" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 ktor-server-core-jvm = { group = "io.ktor", name = "ktor-server-core-jvm", version.ref = "ktor" }
 ktor-server-netty-jvm = { group = "io.ktor", name = "ktor-server-netty-jvm", version.ref = "ktor" }

@@ -16,6 +16,7 @@ import android.util.Log
 import androidx.core.app.ActivityCompat
 import com.example.voicejournal.data.SpeechService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -74,12 +75,15 @@ class SpeechRecognitionManager(
     private val scope: CoroutineScope,
     private val onError: ((Int) -> Unit)? = null,
     private val onGoogleCloudNetworkFailure: ((CapturedCloudAudio) -> Unit)? = null,
-    private val cloudSpeechTranscriber: CloudSpeechTranscriber = HttpGoogleCloudSpeechClient()
+    private val cloudSpeechTranscriber: CloudSpeechTranscriber = HttpGoogleCloudSpeechClient(),
+    private val mlKitSpeechClient: MlKitGenAiSpeechClient = DefaultMlKitGenAiSpeechClient()
 ) {
 
     private val appContext: Context = context.applicationContext
     private var speechRecognizer: SpeechRecognizer? = null
     private var recordingJob: Job? = null
+    @Volatile
+    private var activeMlKitStopSignal: CompletableDeferred<Unit>? = null
     private val sessionCounter = AtomicLong(0L)
     private val activeSessionId = AtomicLong(0L)
     private val _isRecording = MutableStateFlow(false)
@@ -147,17 +151,37 @@ class SpeechRecognitionManager(
         if (_isRecording.value) {
             return
         }
-        if (service == SpeechService.GOOGLE_CLOUD && !apiKey.isNullOrEmpty()) {
-            startGoogleCloudListening(apiKey, maxRecordingTimeSeconds, silenceThreshold, silenceTimeRequired)
-        } else {
-            startAndroidListening()
+        when (service) {
+            SpeechService.MLKIT_GENAI -> {
+                startMlKitGenAiListening(
+                    maxRecordingTimeSeconds = maxRecordingTimeSeconds,
+                    silenceTimeRequired = silenceTimeRequired
+                )
+            }
+            SpeechService.GOOGLE_CLOUD -> {
+                if (!apiKey.isNullOrEmpty()) {
+                    startGoogleCloudListening(
+                        apiKey = apiKey,
+                        maxRecordingTimeSeconds = maxRecordingTimeSeconds,
+                        silenceThreshold = silenceThreshold,
+                        silenceTimeRequired = silenceTimeRequired
+                    )
+                } else {
+                    startAndroidListening()
+                }
+            }
+            SpeechService.ANDROID -> {
+                startAndroidListening()
+            }
         }
     }
 
     fun stopListening() {
         if (_isRecording.value) {
-            // For Google Cloud, setting _isRecording to false exits the PCM read loop cleanly
+            // For Google Cloud, setting _isRecording to false exits the PCM read loop cleanly.
             _isRecording.value = false
+            // For ML Kit GenAI, signal stopRecognition() so the recognizer flushes its final segment.
+            activeMlKitStopSignal?.complete(Unit)
             // For Android SpeechRecognizer
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 speechRecognizer?.stopListening()
@@ -176,6 +200,8 @@ class SpeechRecognitionManager(
     fun cancelListening() {
         activeSessionId.set(0L)
         _isRecording.value = false
+        activeMlKitStopSignal?.complete(Unit)
+        activeMlKitStopSignal = null
         recordingJob?.cancel()
         recordingJob = null
         val cancelAction = {
@@ -201,12 +227,13 @@ class SpeechRecognitionManager(
         }
         recordingJob?.cancel()
         recordingJob = null
+        activeMlKitStopSignal = null
         val sessionId = sessionCounter.incrementAndGet()
         activeSessionId.set(sessionId)
         _isRecording.value = true
         val speechRecognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -215,6 +242,70 @@ class SpeechRecognitionManager(
             scope.launch(Dispatchers.Main) {
                 if (activeSessionId.get() == sessionId) {
                     recognizer.startListening(speechRecognizerIntent)
+                }
+            }
+        }
+    }
+
+    private fun startMlKitGenAiListening(
+        maxRecordingTimeSeconds: Int,
+        silenceTimeRequired: Int
+    ) {
+        if (ActivityCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            onError?.invoke(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+            return
+        }
+
+        recordingJob?.cancel()
+        val sessionId = sessionCounter.incrementAndGet()
+        activeSessionId.set(sessionId)
+        val stopSignal = CompletableDeferred<Unit>()
+        activeMlKitStopSignal = stopSignal
+        _isRecording.value = true
+
+        recordingJob = scope.launch(Dispatchers.IO) {
+            try {
+                val outcome = runMlKitRecognitionSession(
+                    client = mlKitSpeechClient,
+                    locale = Locale.getDefault(),
+                    maxRecordingTimeMs = maxRecordingTimeSeconds.coerceAtLeast(1) * 1000L,
+                    silenceTimeRequiredMs = silenceTimeRequired.coerceAtLeast(500).toLong(),
+                    stopSignal = stopSignal,
+                    onRecordingStopped = {
+                        if (activeSessionId.get() == sessionId) {
+                            _isRecording.value = false
+                        }
+                    }
+                )
+
+                if (!isActive || activeSessionId.get() != sessionId) {
+                    return@launch
+                }
+
+                when (outcome) {
+                    is MlKitSessionOutcome.Success -> {
+                        withContext(Dispatchers.Main) {
+                            if (activeSessionId.compareAndSet(sessionId, 0L)) {
+                                onTextRecognized(outcome.transcript)
+                            }
+                        }
+                    }
+                    is MlKitSessionOutcome.Error -> {
+                        dispatchErrorIfSessionActive(sessionId, outcome.errorCode)
+                    }
+                }
+            } catch (e: CancellationException) {
+                activeSessionId.compareAndSet(sessionId, 0L)
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error during ML Kit GenAI speech recognition", e)
+                dispatchErrorIfSessionActive(sessionId, ERROR_MLKIT_GENERIC)
+            } finally {
+                if (activeMlKitStopSignal === stopSignal) {
+                    activeMlKitStopSignal = null
+                }
+                if (activeSessionId.get() == sessionId || activeSessionId.get() == 0L) {
+                    _isRecording.value = false
                 }
             }
         }
@@ -409,6 +500,8 @@ class SpeechRecognitionManager(
     fun destroy() {
         activeSessionId.set(0L)
         _isRecording.value = false
+        activeMlKitStopSignal?.complete(Unit)
+        activeMlKitStopSignal = null
         recordingJob?.cancel()
         recordingJob = null
         speechRecognizer?.let { recognizer ->
@@ -429,6 +522,17 @@ class SpeechRecognitionManager(
         private const val TAG = "SpeechRecognitionManager"
         const val GOOGLE_CLOUD_SAMPLE_RATE_HZ = 16_000
 
+        const val ERROR_MLKIT_UNAVAILABLE = 1001
+        const val ERROR_MLKIT_DOWNLOAD_FAILED = 1002
+        const val ERROR_MLKIT_DOWNLOADING = 1003
+        const val ERROR_MLKIT_BUSY = 1004
+        const val ERROR_MLKIT_DISK_SPACE = 1005
+        const val ERROR_MLKIT_SYSTEM_UPDATE = 1006
+        const val ERROR_MLKIT_QUOTA_EXCEEDED = 1007
+        const val ERROR_MLKIT_BACKGROUND_BLOCKED = 1008
+        const val ERROR_MLKIT_CANCELLED = 1009
+        const val ERROR_MLKIT_GENERIC = 1010
+
         internal fun parseGoogleSpeechTranscript(responseJson: String): String =
             HttpGoogleCloudSpeechClient.parseTranscript(responseJson)
 
@@ -442,6 +546,16 @@ class SpeechRecognitionManager(
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Recognizer is busy"
                 SpeechRecognizer.ERROR_SERVER -> "Server error"
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech input"
+                ERROR_MLKIT_UNAVAILABLE -> "ML Kit GenAI ist auf diesem Gerät nicht verfügbar"
+                ERROR_MLKIT_DOWNLOAD_FAILED -> "Offline-Sprachmodell konnte nicht geladen werden (bitte in den Einstellungen mit WLAN laden)"
+                ERROR_MLKIT_DOWNLOADING -> "Offline-Sprachmodell wird gerade heruntergeladen"
+                ERROR_MLKIT_BUSY -> "ML Kit GenAI ist gerade ausgelastet, bitte kurz warten"
+                ERROR_MLKIT_DISK_SPACE -> "Nicht genügend Speicherplatz für das Offline-Sprachmodell"
+                ERROR_MLKIT_SYSTEM_UPDATE -> "Bitte Android AICore / System-Update aktualisieren"
+                ERROR_MLKIT_QUOTA_EXCEEDED -> "ML Kit GenAI Akkulimit vorübergehend erreicht"
+                ERROR_MLKIT_BACKGROUND_BLOCKED -> "ML Kit GenAI ist nur im Vordergrund verfügbar"
+                ERROR_MLKIT_CANCELLED -> "Spracherkennung abgebrochen"
+                ERROR_MLKIT_GENERIC -> "Fehler bei ML Kit GenAI Spracherkennung"
                 else -> "An unknown error occurred ($error)"
             }
         }

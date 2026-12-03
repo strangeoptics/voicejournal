@@ -42,6 +42,7 @@ class SettingsActivity : ComponentActivity() {
                 val silenceTimeRequired by viewModel.silenceTimeRequired.collectAsStateWithLifecycle()
                 val truncationLength by viewModel.truncationLength.collectAsStateWithLifecycle()
                 val isDeveloperModeEnabled by viewModel.isDeveloperModeEnabled.collectAsStateWithLifecycle()
+                val mlKitModelUiState by viewModel.mlKitModelUiState.collectAsStateWithLifecycle()
 
                 val ipAddress = remember(isWebServerEnabled) {
                     getIpAddress(applicationContext) ?: "Unavailable"
@@ -99,6 +100,7 @@ class SettingsActivity : ComponentActivity() {
                     silenceTimeRequired = silenceTimeRequired,
                     truncationLength = truncationLength,
                     isDeveloperModeEnabled = isDeveloperModeEnabled,
+                    mlKitModelUiState = mlKitModelUiState,
                     onGpsEnableChanged = { enabled ->
                         if (!enabled) {
                             viewModel.saveGpsTrackingEnabled(false)
@@ -139,6 +141,8 @@ class SettingsActivity : ComponentActivity() {
                     onSilenceTimeRequiredChanged = viewModel::saveSilenceTimeRequired,
                     onTruncationLengthChanged = viewModel::saveTruncationLength,
                     onDeveloperModeEnableChanged = viewModel::saveDeveloperModeEnabled,
+                    onRefreshMlKitStatus = viewModel::refreshMlKitModelStatus,
+                    onDownloadMlKitModel = viewModel::downloadMlKitModel,
                     onBackPressed = { finish() }
                 )
             }

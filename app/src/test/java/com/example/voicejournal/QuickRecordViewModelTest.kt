@@ -1,20 +1,29 @@
 package com.example.voicejournal
 
+import android.speech.SpeechRecognizer
 import com.example.voicejournal.data.Category
+import com.example.voicejournal.data.FilePendingSpeechQueueStore
 import com.example.voicejournal.data.JournalConstants
 import com.example.voicejournal.data.JournalEntry
+import com.example.voicejournal.data.PendingSpeechQueue
 import com.example.voicejournal.data.SpeechService
+import com.example.voicejournal.util.CapturedCloudAudio
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.time.ZoneId
 import java.util.UUID
 
 class QuickRecordViewModelTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private class FakeQuickRecordEntryStore(
         initialCategories: List<Category>,
@@ -67,7 +76,11 @@ class QuickRecordViewModelTest {
         )
     )
 
-    private fun createViewModel(store: FakeQuickRecordEntryStore): QuickRecordViewModel {
+    private fun createViewModel(
+        store: FakeQuickRecordEntryStore,
+        pendingSpeechQueue: PendingSpeechQueue? = null,
+        scheduleRetryWork: () -> Unit = {}
+    ): QuickRecordViewModel {
         return QuickRecordViewModel(
             entryStore = store,
             speechConfigProvider = {
@@ -78,7 +91,9 @@ class QuickRecordViewModelTest {
                     silenceThreshold = 500,
                     silenceTimeRequired = 2000
                 )
-            }
+            },
+            pendingSpeechQueue = pendingSpeechQueue,
+            scheduleRetryWork = scheduleRetryWork
         )
     }
 
@@ -230,5 +245,62 @@ class QuickRecordViewModelTest {
         assertEquals("Heute war ein guter Tag", saved.previewText)
         val persistedCategory = coldStartStore.insertedEntries.single().second.single()
         assertEquals("journal,tagebuch", persistedCategory.aliases)
+    }
+
+    @Test
+    fun persistOfflineAudio_queuesWavSchedulesRetryWorkerAndTransitionsToQueuedOffline() = runBlocking {
+        val store = FakeQuickRecordEntryStore(sampleCategories)
+        val queue = FilePendingSpeechQueueStore(tempFolder.newFolder("qr_offline"))
+        var retryScheduledCount = 0
+        val viewModel = createViewModel(
+            store = store,
+            pendingSpeechQueue = queue,
+            scheduleRetryWork = { retryScheduledCount++ }
+        )
+
+        val captured = CapturedCloudAudio(
+            pcmData = byteArrayOf(1, 2, 3, 4, 5, 6),
+            sampleRateHertz = 16_000,
+            languageCode = "de-DE",
+            recordedAtMillis = 1_765_000_123_000L,
+            zoneId = "Europe/Berlin",
+            errorCode = SpeechRecognizer.ERROR_NETWORK,
+            errorReason = "UnknownHostException"
+        )
+
+        val result = viewModel.persistOfflineAudio(captured)
+
+        assertEquals(QuickRecordUiState.QueuedOffline, result)
+        assertEquals(QuickRecordUiState.QueuedOffline, viewModel.uiState.value)
+        assertFalse(viewModel.isPersisting)
+        assertEquals(1, retryScheduledCount)
+        assertEquals(1, queue.pendingCount.value)
+
+        val queuedItem = queue.listPending().single()
+        assertEquals(captured.recordedAtMillis, queuedItem.recordedAtMillis)
+        assertEquals("Europe/Berlin", queuedItem.zoneId)
+        assertEquals("de-DE", queuedItem.languageCode)
+        assertEquals("UnknownHostException", queuedItem.lastError)
+    }
+
+    @Test
+    fun persistOfflineAudio_fallsBackToErrorWhenQueueUnavailable() = runBlocking {
+        val store = FakeQuickRecordEntryStore(sampleCategories)
+        val viewModel = createViewModel(store = store, pendingSpeechQueue = null)
+
+        val captured = CapturedCloudAudio(
+            pcmData = byteArrayOf(1, 2),
+            sampleRateHertz = 16_000,
+            languageCode = "de-DE",
+            recordedAtMillis = 1_000L,
+            zoneId = "UTC",
+            errorCode = SpeechRecognizer.ERROR_NETWORK,
+            errorReason = "Offline"
+        )
+
+        val result = viewModel.persistOfflineAudio(captured)
+
+        assertTrue(result is QuickRecordUiState.Error)
+        assertEquals("Network error or invalid API key", (result as QuickRecordUiState.Error).message)
     }
 }

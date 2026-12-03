@@ -94,4 +94,18 @@
     <string name="quick_record_action_retry">Nochmal</string>
     <string name="quick_record_action_close">Schließen</string>
     <string name="quick_record_action_grant_permission">Berechtigung erteilen</string>
+
+    <!-- Offline Google Cloud Speech Queue -->
+    <string name="quick_record_queued_offline_title">Offline gespeichert</string>
+    <string name="quick_record_queued_offline_subtitle">Wird automatisch transkribiert, sobald wieder eine Verbindung besteht.</string>
+    <string name="speech_queued_offline_toast">Offline zwischengespeichert – wird bei Verbindung automatisch transkribiert</string>
+    <string name="speech_queue_banner_one">1 Offline-Aufnahme wartet auf Transkription</string>
+    <string name="speech_queue_banner_many">%1$d Offline-Aufnahmen warten auf Transkription</string>
+    <string name="speech_queue_retry_now">Jetzt senden</string>
+    <string name="speech_queue_retrying">Transkribiere…</string>
+    <string name="speech_queue_retry_success_one">1 Offline-Aufnahme transkribiert</string>
+    <string name="speech_queue_retry_success_many">%1$d Offline-Aufnahmen transkribiert</string>
+    <string name="speech_queue_retry_still_offline">Weiterhin offline – automatischer Versuch bei Verbindung</string>
+    <string name="speech_queue_retry_missing_api_key">Google-Cloud-API-Key fehlt in den Einstellungen</string>
+    <string name="speech_queue_retry_failed">Transkription fehlgeschlagen – bitte API-Key in den Einstellungen prüfen</string>
 </resources>

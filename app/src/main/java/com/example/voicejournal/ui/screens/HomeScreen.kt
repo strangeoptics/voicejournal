@@ -5,19 +5,28 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,8 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.paging.compose.LazyPagingItems
+import com.example.voicejournal.R
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.EntryWithCategories
 import com.example.voicejournal.data.JournalConstants
@@ -62,7 +73,10 @@ fun HomeScreen(
     scrollToEntryId: UUID?,
     onScrolledToEntry: () -> Unit,
     onCheckedChange: (EntryWithCategories) -> Unit,
-    onDeleteLineInEntry: (EntryWithCategories, Int) -> Unit = { _, _ -> }
+    onDeleteLineInEntry: (EntryWithCategories, Int) -> Unit = { _, _ -> },
+    pendingSpeechCount: Int = 0,
+    isRetryingPendingSpeech: Boolean = false,
+    onRetryPendingSpeechClicked: () -> Unit = {}
 ) {
     Column(
         modifier = modifier.fillMaxSize(),
@@ -99,6 +113,14 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+
+        if (pendingSpeechCount > 0) {
+            PendingSpeechQueueBanner(
+                pendingCount = pendingSpeechCount,
+                isRetrying = isRetryingPendingSpeech,
+                onRetryClicked = onRetryPendingSpeechClicked
+            )
         }
 
         val lazyListState = rememberLazyListState()
@@ -191,6 +213,57 @@ fun HomeScreen(
                 listState = lazyListState,
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
+        }
+    }
+}
+
+@Composable
+private fun PendingSpeechQueueBanner(
+    pendingCount: Int,
+    isRetrying: Boolean,
+    onRetryClicked: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CloudOff,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (pendingCount == 1) {
+                    stringResource(R.string.speech_queue_banner_one)
+                } else {
+                    stringResource(R.string.speech_queue_banner_many, pendingCount)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f)
+            )
+            if (isRetrying) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            } else {
+                TextButton(onClick = onRetryClicked) {
+                    Text(text = stringResource(R.string.speech_queue_retry_now))
+                }
+            }
         }
     }
 }

@@ -84,7 +84,8 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this, errorMessage, Toast.LENGTH_LONG).show()
                     }
                 }
-            }
+            },
+            onGoogleCloudNetworkFailure = viewModel::queueAudioForRetry
         )
         handleIntent(intent)
 
@@ -107,6 +108,8 @@ class MainActivity : ComponentActivity() {
                 val showCategoryTags by viewModel.showCategoryTags.collectAsStateWithLifecycle()
                 val pagedEntries = viewModel.pagedEntries.collectAsLazyPagingItems()
                 val scrollToEntryId by viewModel.scrollToEntryId.collectAsStateWithLifecycle()
+                val pendingSpeechCount by viewModel.pendingSpeechCount.collectAsStateWithLifecycle()
+                val isRetryingPendingSpeech by viewModel.isRetryingPendingSpeech.collectAsStateWithLifecycle()
 
                 val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                 val snackbarHostState = remember { SnackbarHostState() }
@@ -128,6 +131,30 @@ class MainActivity : ComponentActivity() {
                         if (result == SnackbarResult.ActionPerformed) {
                             viewModel.onUndoDelete()
                         }
+                    }
+                }
+
+                LaunchedEffect(viewModel) {
+                    viewModel.speechQueueFeedbackEvents.collectLatest { feedback ->
+                        val message = when (feedback) {
+                            SpeechQueueFeedback.QueuedOffline ->
+                                context.getString(R.string.speech_queued_offline_toast)
+                            is SpeechQueueFeedback.Transcribed ->
+                                if (feedback.count == 1) {
+                                    context.getString(R.string.speech_queue_retry_success_one)
+                                } else {
+                                    context.getString(R.string.speech_queue_retry_success_many, feedback.count)
+                                }
+                            SpeechQueueFeedback.StillOffline ->
+                                context.getString(R.string.speech_queue_retry_still_offline)
+                            SpeechQueueFeedback.MissingApiKey ->
+                                context.getString(R.string.speech_queue_retry_missing_api_key)
+                            SpeechQueueFeedback.Failed ->
+                                context.getString(R.string.speech_queue_retry_failed)
+                            is SpeechQueueFeedback.QueueError ->
+                                feedback.message ?: context.getString(R.string.quick_record_error_generic)
+                        }
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     }
                 }
 
@@ -453,7 +480,10 @@ class MainActivity : ComponentActivity() {
                                 scrollToEntryId = scrollToEntryId,
                                 onScrolledToEntry = viewModel::onScrolledToEntry,
                                 onCheckedChange = { entry -> viewModel.toggleEntryChecked(entry.entry) },
-                                onDeleteLineInEntry = viewModel::deleteLineInEntry
+                                onDeleteLineInEntry = viewModel::deleteLineInEntry,
+                                pendingSpeechCount = pendingSpeechCount,
+                                isRetryingPendingSpeech = isRetryingPendingSpeech,
+                                onRetryPendingSpeechClicked = viewModel::retryPendingSpeechNow
                             )
                         }
                     }

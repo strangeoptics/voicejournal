@@ -13,14 +13,22 @@ import com.example.voicejournal.data.GpsTrackPoint
 import com.example.voicejournal.data.JournalConstants
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalRepository
+import com.example.voicejournal.data.PendingSpeechQueue
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.data.resolvedZoneId
 import com.example.voicejournal.di.Injector
+import com.example.voicejournal.util.CapturedCloudAudio
 import com.example.voicejournal.util.DateFormatters
+import com.example.voicejournal.util.SpeechRecognitionManager
 import com.example.voicejournal.util.TimeZoneUtils
 import com.example.voicejournal.util.VoiceCategoryParser
+import com.example.voicejournal.worker.PendingSpeechProcessor
+import com.example.voicejournal.worker.PendingSpeechRetryWorker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -62,6 +70,15 @@ internal sealed interface UndoAction {
 enum class UndoPromptType {
     LINE_DELETED,
     ENTRY_DELETED
+}
+
+sealed interface SpeechQueueFeedback {
+    data object QueuedOffline : SpeechQueueFeedback
+    data class Transcribed(val count: Int) : SpeechQueueFeedback
+    data object StillOffline : SpeechQueueFeedback
+    data object MissingApiKey : SpeechQueueFeedback
+    data object Failed : SpeechQueueFeedback
+    data class QueueError(val message: String?) : SpeechQueueFeedback
 }
 
 internal sealed interface LineDeleteOutcome {
@@ -213,7 +230,10 @@ internal class LineDeleteUndoManager(
 
 class MainViewModel(
     private val repository: JournalRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val pendingSpeechQueue: PendingSpeechQueue? = null,
+    private val pendingSpeechProcessor: PendingSpeechProcessor? = null,
+    private val schedulePendingSpeechRetry: (replaceExisting: Boolean) -> Unit = {}
 ) : ViewModel() {
 
     private data class PagerAnchor(
@@ -328,6 +348,15 @@ class MainViewModel(
     val canUndo: StateFlow<Boolean> = undoManager.canUndo
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val pendingSpeechCount: StateFlow<Int> =
+        pendingSpeechQueue?.pendingCount ?: MutableStateFlow(0).asStateFlow()
+
+    private val _isRetryingPendingSpeech = MutableStateFlow(false)
+    val isRetryingPendingSpeech: StateFlow<Boolean> = _isRetryingPendingSpeech.asStateFlow()
+
+    private val _speechQueueFeedbackEvents = MutableSharedFlow<SpeechQueueFeedback>(extraBufferCapacity = 2)
+    val speechQueueFeedbackEvents: SharedFlow<SpeechQueueFeedback> = _speechQueueFeedbackEvents.asSharedFlow()
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val gpsTrackPoints: StateFlow<List<GpsTrackPoint>> = selectedDate
         .flatMapLatest { date ->
@@ -377,6 +406,9 @@ class MainViewModel(
             repository.entryCreatedEvents.collect { createdEntryId ->
                 scrollToEntry(createdEntryId)
             }
+        }
+        viewModelScope.launch {
+            pendingSpeechQueue?.listPending()
         }
     }
 
@@ -651,6 +683,105 @@ class MainViewModel(
         }
     }
 
+    fun queueAudioForRetry(capturedAudio: CapturedCloudAudio) {
+        val queue = pendingSpeechQueue
+        if (queue == null) {
+            _speechQueueFeedbackEvents.tryEmit(
+                SpeechQueueFeedback.QueueError(
+                    SpeechRecognitionManager.errorMessageForCode(capturedAudio.errorCode)
+                )
+            )
+            return
+        }
+
+        val entryToUpdate = _selectedEntry.value
+        val appendToEntryId = entryToUpdate?.entry?.id?.toString()
+        val targetCategoryId = if (appendToEntryId == null) {
+            _selectedCategoryId.value?.takeIf { it > 0 }
+        } else {
+            null
+        }
+        val selectedDateSnapshot = if (appendToEntryId == null) _selectedDate.value else null
+        if (entryToUpdate != null) {
+            _selectedEntry.value = null
+        } else {
+            _selectedDate.value = null
+        }
+
+        val effectiveZone = TimeZoneUtils.resolveZoneId(capturedAudio.zoneId)
+        val effectiveTimestamp = if (selectedDateSnapshot != null) {
+            val recordedLocalTime = java.time.Instant.ofEpochMilli(capturedAudio.recordedAtMillis)
+                .atZone(effectiveZone)
+                .toLocalTime()
+            selectedDateSnapshot.atTime(recordedLocalTime)
+                .atZone(effectiveZone)
+                .toInstant()
+                .toEpochMilli()
+        } else {
+            capturedAudio.recordedAtMillis
+        }
+
+        viewModelScope.launch {
+            try {
+                withContext(NonCancellable) {
+                    queue.enqueue(
+                        pcmAudio = capturedAudio.pcmData,
+                        sampleRateHertz = capturedAudio.sampleRateHertz,
+                        languageCode = capturedAudio.languageCode,
+                        recordedAtMillis = effectiveTimestamp,
+                        zoneId = effectiveZone.id,
+                        targetCategoryId = targetCategoryId,
+                        appendToEntryId = appendToEntryId,
+                        lastError = capturedAudio.errorReason
+                    )
+                    schedulePendingSpeechRetry(false)
+                }
+                _speechQueueFeedbackEvents.tryEmit(SpeechQueueFeedback.QueuedOffline)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _speechQueueFeedbackEvents.tryEmit(
+                    SpeechQueueFeedback.QueueError(
+                        e.localizedMessage ?: SpeechRecognitionManager.errorMessageForCode(capturedAudio.errorCode)
+                    )
+                )
+            }
+        }
+    }
+
+    fun retryPendingSpeechNow() {
+        val processor = pendingSpeechProcessor ?: return
+        if (_isRetryingPendingSpeech.value) return
+        viewModelScope.launch {
+            _isRetryingPendingSpeech.value = true
+            try {
+                val summary = processor.processPendingQueue()
+                when {
+                    summary.succeededCount > 0 -> {
+                        _speechQueueFeedbackEvents.tryEmit(SpeechQueueFeedback.Transcribed(summary.succeededCount))
+                    }
+                    summary.missingApiKey -> {
+                        _speechQueueFeedbackEvents.tryEmit(SpeechQueueFeedback.MissingApiKey)
+                    }
+                    summary.shouldRetry -> {
+                        schedulePendingSpeechRetry(true)
+                        _speechQueueFeedbackEvents.tryEmit(SpeechQueueFeedback.StillOffline)
+                    }
+                    summary.nonRetryableFailureCount > 0 -> {
+                        _speechQueueFeedbackEvents.tryEmit(SpeechQueueFeedback.Failed)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                schedulePendingSpeechRetry(true)
+                _speechQueueFeedbackEvents.tryEmit(SpeechQueueFeedback.StillOffline)
+            } finally {
+                _isRetryingPendingSpeech.value = false
+            }
+        }
+    }
+
     fun toggleEntryChecked(entry: JournalEntry) {
         viewModelScope.launch {
             repository.updateEntryChecked(entry.id, !entry.checked)
@@ -665,7 +796,12 @@ class MainViewModelFactory(private val context: Context) : ViewModelProvider.Fac
             @Suppress("UNCHECKED_CAST")
             return MainViewModel(
                 repository = Injector.provideJournalRepository(appContext),
-                settingsRepository = Injector.provideSettingsRepository(appContext)
+                settingsRepository = Injector.provideSettingsRepository(appContext),
+                pendingSpeechQueue = Injector.providePendingSpeechQueue(appContext),
+                pendingSpeechProcessor = Injector.providePendingSpeechProcessor(appContext),
+                schedulePendingSpeechRetry = { replaceExisting ->
+                    PendingSpeechRetryWorker.enqueue(appContext, replaceExisting = replaceExisting)
+                }
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")

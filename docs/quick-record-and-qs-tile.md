@@ -97,7 +97,10 @@ flowchart TD
 | [`QuickRecordViewModel.kt`](../app/src/main/java/com/example/voicejournal/QuickRecordViewModel.kt) | MVVM-Zustandsverwaltung (`QuickRecordUiState`), `QuickRecordEntryStore`-Abstraktion für reine JVM-Tests, `NonCancellable`-Persistierung und `QuickRecordViewModelFactory` über `Injector`. |
 | [`VoiceCategoryParser.kt`](../app/src/main/java/com/example/voicejournal/util/VoiceCategoryParser.kt) | Gemeinsamer reiner Kotlin-Parser für die Erstwort-/Alias-Kategorisierung (genutzt von `MainViewModel` und `QuickRecordViewModel`, schließt virtuelle Kategorie `Gelöscht` ID `-1` aus). |
 | [`NotificationHelper.kt`](../app/src/main/java/com/example/voicejournal/util/NotificationHelper.kt) | Baut die dauerhafte Benachrichtigung mit `VISIBILITY_PUBLIC`, `ic_quick_record_mic` und `PendingIntent` direkt auf `QuickRecordActivity.newIntent(context)`. |
-| [`SpeechRecognitionManager.kt`](../app/src/main/java/com/example/voicejournal/util/SpeechRecognitionManager.kt) | Ergänzt um `cancelListening()` und `activeSessionId`, sodass abgebrochene Aufnahmen keine verspäteten Ergebnisse oder Cloud-Uploads mehr ausliefern. |
+| [`SpeechRecognitionManager.kt`](../app/src/main/java/com/example/voicejournal/util/SpeechRecognitionManager.kt) | Ergänzt um `cancelListening()`, `activeSessionId` sowie den Offline-Fallback-Callback `onGoogleCloudNetworkFailure` (`CapturedCloudAudio`). |
+| [`GoogleCloudSpeechClient.kt`](../app/src/main/java/com/example/voicejournal/util/GoogleCloudSpeechClient.kt) | Gemeinsamer HTTP-Client (`CloudSpeechTranscriber` / `HttpGoogleCloudSpeechClient`) für Google Cloud Speech-to-Text inkl. Klassifikation von wiederholbaren Netzwerk-/Serverfehlern vs. nicht-wiederholbaren API-Fehlern. |
+| [`PendingSpeechQueueStore.kt`](../app/src/main/java/com/example/voicejournal/data/PendingSpeechQueueStore.kt) | Dateibasierter Offline-Zwischenspeicher (`FilePendingSpeechQueueStore` in `noBackupFilesDir/pending_cloud_speech`) mit `WavAudioCodec` (16-Bit-Mono-WAV) und atomaren JSON-Metadaten (Zeitstempel, Zeitzone, Sprache, Zielkategorie/-eintrag). |
+| [`PendingSpeechProcessor.kt`](../app/src/main/java/com/example/voicejournal/worker/PendingSpeechProcessor.kt) & [`PendingSpeechRetryWorker.kt`](../app/src/main/java/com/example/voicejournal/worker/PendingSpeechRetryWorker.kt) | `WorkManager`-Retry-Worker (`NetworkType.CONNECTED`, exponentielles Backoff) und Mutex-gesicherter `PendingSpeechProcessor` zum chronologischen Nach-Transkribieren und Speichern mit ursprünglichem Aufnahme-Zeitstempel und Zeitzone. |
 | [`JournalRepository.kt`](../app/src/main/java/com/example/voicejournal/data/JournalRepository.kt) | Stellt `ensureDefaultCategoriesSeeded(...)`, `getRealCategoriesList()`, `insert(...)` und `notifyEntryCreated(...)` bereit. |
 | [`AppDrawer.kt`](../app/src/main/java/com/example/voicejournal/ui/components/AppDrawer.kt) & [`MainActivity.kt`](../app/src/main/java/com/example/voicejournal/MainActivity.kt) | Menüeintrag `drawer_add_qs_tile` im Navigation Drawer inkl. Auswertung der `StatusBarManager`-Rückgabecodes per Toast. |
 | [`AndroidManifest.xml`](../app/src/main/AndroidManifest.xml) | Deklaration von `QuickRecordActivity` (Lockscreen- & Task-Isolation) und `QuickRecordTileService` (`BIND_QUICK_SETTINGS_TILE`). |
@@ -144,10 +147,12 @@ stateDiagram-v2
     PermissionRequired --> Listening : Berechtigung erteilt\n(ggf. nach requestDismissKeyguard)
     Listening --> Processing : Stopp / Sprechpause erkannt
     Processing --> Saved : Erfolgreich in Room gespeichert
+    Processing --> QueuedOffline : Google-Cloud-Netzwerkfehler\n(WAV + Metadaten zwischengespeichert)
     Processing --> Error : Erkennungs-/Speicherfehler\noder leerer Text nach Trigger-Wort
     Listening --> Error : Recognizer-Fehler
     Error --> Listening : "Nochmal"
     Saved --> [*] : Auto-Close (1,1s gesperrt / 1,5s entsperrt)
+    QueuedOffline --> [*] : Auto-Close (1,6s gesperrt / 2,0s entsperrt)
 ```
 
 Wichtige Detailabsicherungen in `QuickRecordActivity` & `QuickRecordViewModel`:
@@ -205,9 +210,9 @@ Die folgenden Erweiterungen bauen direkt auf `QuickRecordActivity` und `QuickRec
 - **Nutzen:** Manche Nutzer möchten alle schnellen Diktate ohne Schlüsselwort gezielt in einer festen Inbox-Kategorie (z. B. *„todo“* oder *„inbox“*) sammeln statt in der ersten Kategorie der Liste.
 - **Umsetzung:** Optionale `defaultQuickRecordCategoryId: Int?` in `SettingsRepository`, die in `QuickRecordViewModel.persistRecognizedText(...)` als `currentCategoryId` an `VoiceCategoryParser.parseRecognizedTextForCategory(...)` übergeben wird.
 
-### 7. Offline-Zwischenspeicher / Retry-Queue für Google Cloud Speech
-- **Nutzen:** Im Google-Cloud-Modus geht ein gesprochener Gedanke aktuell verloren, wenn unterwegs kurz kein Mobilfunkempfang besteht (`ERROR_NETWORK`).
-- **Umsetzung:** Bei Netzwerkfehler die aufgezeichnete PCM/WAV-Datei im privaten App-Cache sichern und per `WorkManager` mit `NetworkType.CONNECTED` nachträglich transkribieren und als `JournalEntry` mit ursprünglichem Aufnahme-Zeitstempel und Zeitzone speichern.
+### 7. Offline-Zwischenspeicher / Retry-Queue für Google Cloud Speech *(umgesetzt)*
+- **Nutzen:** Im Google-Cloud-Modus geht ein gesprochener Gedanke nicht mehr verloren, wenn unterwegs kurz kein Mobilfunkempfang besteht (`ERROR_NETWORK` / Timeout / 5xx).
+- **Umsetzung:** Bei wiederholbarem Netzwerk-/Serverfehler wird die PCM-Aufnahme als 16-Bit-Mono-WAV zusammen mit Aufnahme-Zeitstempel, IANA-Zeitzone, Sprache und optionalem Zielkontext in `noBackupFilesDir/pending_cloud_speech` (privat & vom Cloud-Backup ausgeschlossen) gespeichert und per `PendingSpeechRetryWorker` (`WorkManager` mit `NetworkType.CONNECTED` und exponentiellem Backoff) automatisch nach-transkribiert. `QuickRecordActivity` bestätigt dies datenschutzkonform mit dem Zustand `QueuedOffline`; in der Hauptansicht (`HomeScreen`) zeigt ein Banner ausstehende Offline-Aufnahmen inkl. „Jetzt senden“-Aktion.
 
 ### 8. Hardware-Kurzbefehle, App Shortcuts & Android AppFunctions
 - **Nutzen:** Auslösen per Rückseiten-Tippen (Pixel *Quick Tap*), Seitentaste/Routinen (Samsung) oder Sprachassistent/Gemini.

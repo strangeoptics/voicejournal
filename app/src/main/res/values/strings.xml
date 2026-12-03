@@ -94,4 +94,18 @@
     <string name="quick_record_action_retry">Try again</string>
     <string name="quick_record_action_close">Close</string>
     <string name="quick_record_action_grant_permission">Grant permission</string>
+
+    <!-- Offline Google Cloud Speech Queue -->
+    <string name="quick_record_queued_offline_title">Saved offline</string>
+    <string name="quick_record_queued_offline_subtitle">Will be transcribed automatically once a connection is available.</string>
+    <string name="speech_queued_offline_toast">Saved offline – will transcribe automatically when connected</string>
+    <string name="speech_queue_banner_one">1 offline recording waiting for transcription</string>
+    <string name="speech_queue_banner_many">%1$d offline recordings waiting for transcription</string>
+    <string name="speech_queue_retry_now">Retry now</string>
+    <string name="speech_queue_retrying">Transcribing…</string>
+    <string name="speech_queue_retry_success_one">1 offline recording transcribed</string>
+    <string name="speech_queue_retry_success_many">%1$d offline recordings transcribed</string>
+    <string name="speech_queue_retry_still_offline">Still offline – will retry automatically when connected</string>
+    <string name="speech_queue_retry_missing_api_key">Google Cloud API key missing in settings</string>
+    <string name="speech_queue_retry_failed">Transcription failed – check API key in settings</string>
 </resources>

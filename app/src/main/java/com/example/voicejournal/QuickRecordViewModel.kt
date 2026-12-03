@@ -7,10 +7,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalRepository
+import com.example.voicejournal.data.PendingSpeechQueue
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.di.Injector
+import com.example.voicejournal.util.CapturedCloudAudio
+import com.example.voicejournal.util.SpeechRecognitionManager
 import com.example.voicejournal.util.VoiceCategoryParser
+import com.example.voicejournal.worker.PendingSpeechRetryWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +34,8 @@ sealed interface QuickRecordUiState {
         val categoryName: String,
         val previewText: String
     ) : QuickRecordUiState
+
+    data object QueuedOffline : QuickRecordUiState
 
     data class Error(
         val message: String? = null,
@@ -76,12 +82,16 @@ internal class RepositoryQuickRecordEntryStore(
 
 class QuickRecordViewModel internal constructor(
     private val entryStore: QuickRecordEntryStore,
-    private val speechConfigProvider: () -> QuickRecordSpeechConfig
+    private val speechConfigProvider: () -> QuickRecordSpeechConfig,
+    private val pendingSpeechQueue: PendingSpeechQueue? = null,
+    private val scheduleRetryWork: () -> Unit = {}
 ) : ViewModel() {
 
     constructor(
         repository: JournalRepository,
-        settingsRepository: SettingsRepository
+        settingsRepository: SettingsRepository,
+        pendingSpeechQueue: PendingSpeechQueue? = null,
+        scheduleRetryWork: () -> Unit = {}
     ) : this(
         entryStore = RepositoryQuickRecordEntryStore(repository, settingsRepository),
         speechConfigProvider = {
@@ -92,7 +102,9 @@ class QuickRecordViewModel internal constructor(
                 silenceThreshold = settingsRepository.silenceThreshold.value,
                 silenceTimeRequired = settingsRepository.silenceTimeRequired.value
             )
-        }
+        },
+        pendingSpeechQueue = pendingSpeechQueue,
+        scheduleRetryWork = scheduleRetryWork
     )
 
     private val activePersistenceCount = AtomicInteger(0)
@@ -133,6 +145,56 @@ class QuickRecordViewModel internal constructor(
                 zoneId = zoneId,
                 nowMillis = nowMillis
             )
+        }
+    }
+
+    fun queueAudioForRetry(capturedAudio: CapturedCloudAudio) {
+        viewModelScope.launch {
+            persistOfflineAudio(capturedAudio)
+        }
+    }
+
+    internal suspend fun persistOfflineAudio(
+        capturedAudio: CapturedCloudAudio
+    ): QuickRecordUiState {
+        val queue = pendingSpeechQueue ?: run {
+            val errorState = QuickRecordUiState.Error(
+                message = SpeechRecognitionManager.errorMessageForCode(capturedAudio.errorCode)
+            )
+            _uiState.value = errorState
+            return errorState
+        }
+
+        activePersistenceCount.incrementAndGet()
+        _uiState.value = QuickRecordUiState.Processing
+        return try {
+            val resultState = withContext(NonCancellable) {
+                queue.enqueue(
+                    pcmAudio = capturedAudio.pcmData,
+                    sampleRateHertz = capturedAudio.sampleRateHertz,
+                    languageCode = capturedAudio.languageCode,
+                    recordedAtMillis = capturedAudio.recordedAtMillis,
+                    zoneId = capturedAudio.zoneId,
+                    targetCategoryId = null,
+                    appendToEntryId = null,
+                    lastError = capturedAudio.errorReason
+                )
+                scheduleRetryWork()
+                QuickRecordUiState.QueuedOffline
+            }
+            _uiState.value = resultState
+            resultState
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val errorState = QuickRecordUiState.Error(
+                message = e.localizedMessage
+                    ?: SpeechRecognitionManager.errorMessageForCode(capturedAudio.errorCode)
+            )
+            _uiState.value = errorState
+            errorState
+        } finally {
+            activePersistenceCount.decrementAndGet()
         }
     }
 
@@ -192,7 +254,9 @@ class QuickRecordViewModelFactory(private val context: Context) : ViewModelProvi
             @Suppress("UNCHECKED_CAST")
             return QuickRecordViewModel(
                 repository = Injector.provideJournalRepository(appContext),
-                settingsRepository = Injector.provideSettingsRepository(appContext)
+                settingsRepository = Injector.provideSettingsRepository(appContext),
+                pendingSpeechQueue = Injector.providePendingSpeechQueue(appContext),
+                scheduleRetryWork = { PendingSpeechRetryWorker.enqueue(appContext) }
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")

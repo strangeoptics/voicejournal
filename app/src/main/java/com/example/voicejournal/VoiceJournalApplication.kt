@@ -10,13 +10,25 @@ import androidx.work.WorkManager
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.di.Injector
 import com.example.voicejournal.worker.LocationWorker
+import com.example.voicejournal.worker.PendingSpeechRetryWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class VoiceJournalApplication : Application() {
 
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         setupLocationWorker(this, replaceExisting = false, isAppInForeground = false)
+        appScope.launch {
+            if (Injector.providePendingSpeechQueue(this@VoiceJournalApplication).listPending().isNotEmpty()) {
+                PendingSpeechRetryWorker.enqueue(this@VoiceJournalApplication, replaceExisting = false)
+            }
+        }
     }
 
     companion object {

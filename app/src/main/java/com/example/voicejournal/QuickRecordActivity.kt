@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Stop
@@ -118,6 +119,13 @@ class QuickRecordActivity : ComponentActivity() {
                         )
                     }
                 }
+            },
+            onGoogleCloudNetworkFailure = { capturedAudio ->
+                runOnUiThread {
+                    if (!isCancelled && !isFinishing && !isDestroyed) {
+                        viewModel.queueAudioForRetry(capturedAudio)
+                    }
+                }
             }
         )
 
@@ -168,6 +176,10 @@ class QuickRecordActivity : ComponentActivity() {
                     if (uiState is QuickRecordUiState.Saved) {
                         val locked = keyguardManager?.isKeyguardLocked == true
                         delay((if (locked) 1100 else 1500).milliseconds)
+                        finishSafely()
+                    } else if (uiState is QuickRecordUiState.QueuedOffline) {
+                        val locked = keyguardManager?.isKeyguardLocked == true
+                        delay((if (locked) 1600 else 2000).milliseconds)
                         finishSafely()
                     }
                 }
@@ -231,6 +243,7 @@ class QuickRecordActivity : ComponentActivity() {
         val currentState = viewModel.uiState.value
         if (currentState is QuickRecordUiState.Error ||
             currentState is QuickRecordUiState.Saved ||
+            currentState is QuickRecordUiState.QueuedOffline ||
             currentState is QuickRecordUiState.PermissionRequired
         ) {
             startRecordingIfPermitted()
@@ -460,6 +473,36 @@ internal fun QuickRecordScreen(
                             }
                         }
 
+                        QuickRecordUiState.QueuedOffline -> {
+                            Box(
+                                modifier = Modifier
+                                    .size(84.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(38.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(20.dp))
+                            Text(
+                                text = stringResource(R.string.quick_record_queued_offline_title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(R.string.quick_record_queued_offline_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
                         is QuickRecordUiState.Error -> {
                             Box(
                                 modifier = Modifier
@@ -633,6 +676,22 @@ private fun QuickRecordSavedLockedPreview() {
                 categoryName = "kaufen",
                 previewText = "Milch und Brot"
             ),
+            isDeviceLocked = true,
+            onStopClicked = {},
+            onCancelClicked = {},
+            onRetryClicked = {},
+            onCloseClicked = {},
+            onGrantPermissionClicked = {}
+        )
+    }
+}
+
+@Preview(name = "Queued Offline State")
+@Composable
+private fun QuickRecordQueuedOfflinePreview() {
+    VoicejournalTheme {
+        QuickRecordScreen(
+            uiState = QuickRecordUiState.QueuedOffline,
             isDeviceLocked = true,
             onStopClicked = {},
             onCancelClicked = {},

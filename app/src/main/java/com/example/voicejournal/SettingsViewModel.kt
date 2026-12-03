@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.di.Injector
+import com.example.voicejournal.worker.PendingSpeechRetryWorker
 import kotlinx.coroutines.flow.StateFlow
 
 class SettingsViewModel(
@@ -57,6 +58,12 @@ class SettingsViewModel(
 
     fun saveApiKey(apiKey: String) {
         settingsRepository.saveGoogleCloudApiKey(apiKey)
+        if (apiKey.isNotBlank() && Injector.providePendingSpeechQueue(applicationContext).pendingCount.value > 0) {
+            PendingSpeechRetryWorker.enqueue(
+                context = applicationContext,
+                replaceExisting = true
+            )
+        }
     }
 
     fun saveMaxRecordingTime(time: Int) {

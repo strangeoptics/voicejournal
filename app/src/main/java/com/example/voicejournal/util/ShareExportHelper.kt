@@ -1,5 +1,6 @@
 package com.example.voicejournal.util
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +11,7 @@ import java.io.File
 
 object ShareExportHelper {
 
+    const val VJ_MIME_TYPE = "application/vj"
     private const val SHARED_EXPORTS_DIR = "shared_exports"
     private const val EXPORT_FILE_NAME = "VoiceJournal_Export.vj"
 
@@ -36,8 +38,9 @@ object ShareExportHelper {
 
     fun createVjFileShareIntent(uri: Uri): Intent {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/vj"
+            type = VJ_MIME_TYPE
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(EXPORT_FILE_NAME, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return Intent.createChooser(shareIntent, "Einträge exportieren")

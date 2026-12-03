@@ -97,7 +97,10 @@ class ImportActivity : ComponentActivity() {
                     IntentCompat.getParcelableExtra(incomingIntent, Intent.EXTRA_STREAM, Uri::class.java)
                         ?: incomingIntent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
                 }
-                Intent.ACTION_VIEW -> incomingIntent.data
+                Intent.ACTION_VIEW -> {
+                    incomingIntent.data
+                        ?: incomingIntent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                }
                 else -> null
             }
         } catch (e: BadParcelableException) {

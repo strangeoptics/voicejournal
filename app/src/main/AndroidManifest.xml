@@ -29,7 +29,7 @@
         tools:targetApi="31">
 
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".util.VjFileProvider"
             android:authorities="${applicationId}.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
@@ -56,61 +56,55 @@
             android:label="@string/title_activity_import"
             android:theme="@style/Theme.Voicejournal">
 
-            <!-- Filter für Öffnen (ACTION_VIEW) von content://-URIs mit VJ-MimeType -->
+            <!-- 1. Öffnen (ACTION_VIEW) von content://-URIs mit VJ-, Octet-Stream- oder JSON-MimeType.
+                 Messenger (WhatsApp, Signal, Telegram, Gmail, Downloads) nutzen opake content://-URIs
+                 ohne .vj-Endung im URI-Pfad und senden unbekannte Dateitypen meist als application/octet-stream. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:mimeType="application/vj" />
-            </intent-filter>
-
-            <!-- Filter für Teilen (ACTION_SEND via EXTRA_STREAM) mit VJ-MimeType -->
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="application/vj" />
-            </intent-filter>
-
-            <!-- Filter für Dateisystem-Explorer über sichere content://-URIs -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:host="*" />
-
-                <!-- Dateimanager setzen oft MimeTypes, wenn sie Dateiendungen nicht kennen.
-                     Um auf ".vj" zu matchen, müssen wir diese gängigen Fallback-MimeTypes akzeptieren -->
-                <data android:mimeType="*/*" />
+                <data android:mimeType="application/x-vj" />
                 <data android:mimeType="application/octet-stream" />
-                <data android:mimeType="text/plain" />
                 <data android:mimeType="application/json" />
-
-                <!-- Sehr verlässlicher pathSuffix-Filter (Greift in Android 12+ ein) -->
-                <data android:pathSuffix=".vj" />
-                <data android:pathSuffix=".VJ" />
-
-                <!-- Reguläre Ausdrücke (pathPattern) als Fallback -->
-                <data android:pathPattern=".*\\.vj" />
-                <data android:pathPattern=".*\\..*\\.vj" />
-                <data android:pathPattern=".*\\..*\\..*\\.vj" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.vj" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.vj" />
             </intent-filter>
 
-            <!-- Fallback für content://-Intents ohne MimeType -->
+            <!-- 2. Teilen (ACTION_SEND via EXTRA_STREAM / ClipData): ohne scheme/host/path,
+                 da ACTION_SEND intent.data == null hat. -->
             <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vj" />
+                <data android:mimeType="application/x-vj" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+
+            <!-- 3. Öffnen (ACTION_VIEW) von content://-URIs mit .vj-Endung im Pfad und beliebigem MimeType
+                 (z. B. text/plain oder */* aus Dateimanagern). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathSuffix=".vj" />
+                <data android:pathSuffix=".VJ" />
+                <data android:pathAdvancedPattern=".*\\.[vV][jJ]" />
+            </intent-filter>
+
+            <!-- 4. Fallback für content://-ACTION_VIEW-Intents mit .vj-Endung ohne MimeType. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:host="*" />
                 <data android:pathSuffix=".vj" />
                 <data android:pathSuffix=".VJ" />
-                <data android:pathPattern=".*\\.vj" />
-                <data android:pathPattern=".*\\..*\\.vj" />
-                <data android:pathPattern=".*\\..*\\..*\\.vj" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.vj" />
+                <data android:pathAdvancedPattern=".*\\.[vV][jJ]" />
             </intent-filter>
 
         </activity>

@@ -128,6 +128,11 @@ class WebServerContractTest {
         assertEquals(25, fakeDataSource.lastLimit)
         assertEquals(25, fakeDataSource.lastOffset)
 
+        // Very large page number does not wrap around to a negative offset
+        val hugePageResponse = client.get("/journalentries?page=2147483647&pageSize=500")
+        assertEquals(HttpStatusCode.OK, hugePageResponse.status)
+        assertEquals(Int.MAX_VALUE, fakeDataSource.lastOffset)
+
         val invalidCategoryResponse = client.get("/journalentries/category/not-a-number")
         assertEquals(HttpStatusCode.BadRequest, invalidCategoryResponse.status)
     }

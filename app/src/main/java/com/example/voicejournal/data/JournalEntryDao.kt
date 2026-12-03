@@ -35,19 +35,19 @@ interface JournalEntryDao {
     suspend fun getAllEntriesWithCategories(): List<EntryWithCategories>
 
     @Transaction
-    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NULL ORDER BY start_datetime DESC LIMIT :limit OFFSET :offset")
+    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NULL ORDER BY start_datetime DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun getPaginatedEntriesWithCategories(limit: Int, offset: Int): List<EntryWithCategories>
 
     @Transaction
-    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NULL AND id IN (SELECT entryId FROM journal_entry_category_cross_ref WHERE categoryId = :categoryId) ORDER BY start_datetime DESC")
+    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NULL AND id IN (SELECT entryId FROM journal_entry_category_cross_ref WHERE categoryId = :categoryId) ORDER BY start_datetime DESC, id DESC")
     suspend fun getEntriesForCategory(categoryId: Int): List<EntryWithCategories>
 
     @Transaction
-    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NULL AND id IN (SELECT entryId FROM journal_entry_category_cross_ref WHERE categoryId = :categoryId) ORDER BY start_datetime DESC LIMIT :limit OFFSET :offset")
+    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NULL AND id IN (SELECT entryId FROM journal_entry_category_cross_ref WHERE categoryId = :categoryId) ORDER BY start_datetime DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun getPaginatedEntriesForCategory(categoryId: Int, limit: Int, offset: Int): List<EntryWithCategories>
 
     @Transaction
-    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC LIMIT :limit OFFSET :offset")
+    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun getPaginatedDeletedEntries(limit: Int, offset: Int): List<EntryWithCategories>
 
     @Transaction

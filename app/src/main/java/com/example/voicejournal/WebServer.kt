@@ -152,7 +152,7 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             val page = (call.request.queryParameters["page"]?.toIntOrNull() ?: 1).coerceAtLeast(1)
             val pageSize = (call.request.queryParameters["pageSize"]?.toIntOrNull()
                 ?: WebServer.DEFAULT_PAGE_SIZE).coerceIn(1, WebServer.MAX_PAGE_SIZE)
-            val offset = (page - 1) * pageSize
+            val offset = computeSafeOffset(page, pageSize)
 
             val entries = dataSource.getPaginatedEntries(pageSize, offset)
             call.respond(entries.map { it.toDto() })
@@ -167,7 +167,7 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             val page = (call.request.queryParameters["page"]?.toIntOrNull() ?: 1).coerceAtLeast(1)
             val pageSize = (call.request.queryParameters["pageSize"]?.toIntOrNull()
                 ?: WebServer.DEFAULT_PAGE_SIZE).coerceIn(1, WebServer.MAX_PAGE_SIZE)
-            val offset = (page - 1) * pageSize
+            val offset = computeSafeOffset(page, pageSize)
 
             val entries = dataSource.getPaginatedEntriesForCategory(id, pageSize, offset)
             call.respond(entries.map { it.toDto() })
@@ -320,6 +320,12 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             }
         }
     }
+}
+
+internal fun computeSafeOffset(page: Int, pageSize: Int): Int {
+    val safePage = page.coerceAtLeast(1).toLong()
+    val safePageSize = pageSize.coerceAtLeast(1).toLong()
+    return ((safePage - 1L) * safePageSize).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
 
 internal fun EntryWithCategories.toDto(): JournalEntryDto {

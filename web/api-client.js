@@ -38,6 +38,33 @@ function clampPageSize(pageSize) {
     return Math.min(Math.max(1, Math.trunc(pageSize)), MAX_PAGE_SIZE);
 }
 
+class ApiHttpError extends Error {
+    /**
+     * @param {number} status
+     * @param {string} [detail]
+     */
+    constructor(status, detail) {
+        super(detail ? `HTTP error! status: ${status} (${detail})` : `HTTP error! status: ${status}`);
+        this.name = 'ApiHttpError';
+        /** @type {number} */
+        this.status = status;
+    }
+}
+
+/**
+ * @param {Response} response
+ * @returns {Promise<ApiHttpError>}
+ */
+async function createHttpError(response) {
+    let detail = '';
+    try {
+        detail = (await response.text()).trim();
+    } catch {
+        // Ignore body read failures
+    }
+    return new ApiHttpError(response.status, detail);
+}
+
 class VoiceJournalApiClient {
     /**
      * @param {string} baseUrl Base URL without trailing slash (e.g. `http://localhost:8080`)
@@ -63,12 +90,13 @@ class VoiceJournalApiClient {
 
     /**
      * GET /categories
+     * @param {AbortSignal} [signal]
      * @returns {Promise<CategoryDto[]>}
      */
-    async getCategories() {
-        const response = await fetch(`${this.baseUrl}/categories`);
+    async getCategories(signal) {
+        const response = await fetch(`${this.baseUrl}/categories`, { signal });
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await createHttpError(response);
         }
         return /** @type {Promise<CategoryDto[]>} */ (response.json());
     }
@@ -77,16 +105,18 @@ class VoiceJournalApiClient {
      * GET /journalentries?page={page}&pageSize={pageSize}
      * @param {number} [page=1]
      * @param {number} [pageSize=DEFAULT_PAGE_SIZE]
+     * @param {AbortSignal} [signal]
      * @returns {Promise<JournalEntryDto[]>}
      */
-    async getJournalEntries(page = 1, pageSize = DEFAULT_PAGE_SIZE) {
+    async getJournalEntries(page = 1, pageSize = DEFAULT_PAGE_SIZE, signal) {
         const safePage = clampPage(page);
         const safeSize = clampPageSize(pageSize);
         const response = await fetch(
-            `${this.baseUrl}/journalentries?page=${safePage}&pageSize=${safeSize}`
+            `${this.baseUrl}/journalentries?page=${safePage}&pageSize=${safeSize}`,
+            { signal }
         );
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await createHttpError(response);
         }
         return /** @type {Promise<JournalEntryDto[]>} */ (response.json());
     }
@@ -96,16 +126,18 @@ class VoiceJournalApiClient {
      * @param {number} categoryId
      * @param {number} [page=1]
      * @param {number} [pageSize=DEFAULT_PAGE_SIZE]
+     * @param {AbortSignal} [signal]
      * @returns {Promise<JournalEntryDto[]>}
      */
-    async getJournalEntriesByCategory(categoryId, page = 1, pageSize = DEFAULT_PAGE_SIZE) {
+    async getJournalEntriesByCategory(categoryId, page = 1, pageSize = DEFAULT_PAGE_SIZE, signal) {
         const safePage = clampPage(page);
         const safeSize = clampPageSize(pageSize);
         const response = await fetch(
-            `${this.baseUrl}/journalentries/category/${encodeURIComponent(String(categoryId))}?page=${safePage}&pageSize=${safeSize}`
+            `${this.baseUrl}/journalentries/category/${encodeURIComponent(String(categoryId))}?page=${safePage}&pageSize=${safeSize}`,
+            { signal }
         );
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await createHttpError(response);
         }
         return /** @type {Promise<JournalEntryDto[]>} */ (response.json());
     }
@@ -113,14 +145,16 @@ class VoiceJournalApiClient {
     /**
      * GET /journalentries/{id}
      * @param {string} id Entry UUID
+     * @param {AbortSignal} [signal]
      * @returns {Promise<JournalEntryDto>}
      */
-    async getJournalEntryById(id) {
+    async getJournalEntryById(id, signal) {
         const response = await fetch(
-            `${this.baseUrl}/journalentries/${encodeURIComponent(id)}`
+            `${this.baseUrl}/journalentries/${encodeURIComponent(id)}`,
+            { signal }
         );
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await createHttpError(response);
         }
         return /** @type {Promise<JournalEntryDto>} */ (response.json());
     }
@@ -139,7 +173,7 @@ class VoiceJournalApiClient {
             body: JSON.stringify(payload)
         });
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await createHttpError(response);
         }
         return /** @type {Promise<JournalEntryDto>} */ (response.json());
     }
@@ -162,7 +196,7 @@ class VoiceJournalApiClient {
             }
         );
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await createHttpError(response);
         }
     }
 
@@ -179,7 +213,7 @@ class VoiceJournalApiClient {
             }
         );
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await createHttpError(response);
         }
     }
 
@@ -196,7 +230,7 @@ class VoiceJournalApiClient {
             }
         );
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await createHttpError(response);
         }
         return /** @type {Promise<JournalEntryDto>} */ (response.json());
     }

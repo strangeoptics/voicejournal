@@ -401,14 +401,50 @@ function initVoiceJournalApp() {
     /** @type {HTMLInputElement} */
     const pageSizeInput = requireElementById('page-size');
 
+    const STORAGE_KEY_API_HOST = 'voicejournal_api_host';
+    const STORAGE_KEY_PAGE_SIZE = 'voicejournal_page_size';
+    const STORAGE_KEY_SELECTED_CATEGORY = 'voicejournal_selected_category';
+    const SESSION_KEY_SEARCH_QUERY = 'voicejournal_search_query';
+    const SESSION_KEY_SEARCH_OPEN = 'voicejournal_search_open';
+
+    /**
+     * @param {Storage} storage
+     * @param {string} key
+     * @returns {string | null}
+     */
+    function safeStorageGet(storage, key) {
+        try {
+            return storage.getItem(key);
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * @param {Storage} storage
+     * @param {string} key
+     * @param {string | null} value
+     */
+    function safeStorageSet(storage, key, value) {
+        try {
+            if (value === null) {
+                storage.removeItem(key);
+            } else {
+                storage.setItem(key, value);
+            }
+        } catch {
+            // Speicherfehler (z. B. privater Modus oder Quota) ignorieren
+        }
+    }
+
     // API Host aus LocalStorage laden oder Standardwert setzen
-    let apiHost = localStorage.getItem('voicejournal_api_host') || 'localhost';
+    let apiHost = safeStorageGet(localStorage, STORAGE_KEY_API_HOST) || 'localhost';
     const apiClient = new VoiceJournalApiClient(`http://${apiHost}:8080`);
     apiUrlInput.value = apiHost;
 
     // Paginierung Status
     let currentPage = 1;
-    const storedPageSize = parseInt(localStorage.getItem('voicejournal_page_size') || '', 10);
+    const storedPageSize = parseInt(safeStorageGet(localStorage, STORAGE_KEY_PAGE_SIZE) || '', 10);
     let pageSize = Number.isNaN(storedPageSize) ? DEFAULT_PAGE_SIZE : clampPageSize(storedPageSize);
     pageSizeInput.value = String(pageSize);
 
@@ -427,6 +463,30 @@ function initVoiceJournalApp() {
         if (raw === CATEGORY_ALL_FILTER) return CATEGORY_ALL_FILTER;
         const parsed = parseInt(raw, 10);
         return Number.isNaN(parsed) ? null : parsed;
+    }
+
+    /**
+     * Persists the selected category filter (`'all'`, category ID, or clears it when `null`).
+     * @param {CategoryFilter} filter
+     */
+    function persistCategoryFilter(filter) {
+        safeStorageSet(
+            localStorage,
+            STORAGE_KEY_SELECTED_CATEGORY,
+            filter === null ? null : String(filter)
+        );
+    }
+
+    /**
+     * Checks whether a category filter is valid for the currently loaded categories.
+     * @param {CategoryFilter} filter
+     * @param {CategoryDto[]} categories
+     * @returns {filter is number | 'all'}
+     */
+    function isValidCategoryFilter(filter, categories) {
+        if (filter === null) return false;
+        if (filter === CATEGORY_ALL_FILTER) return true;
+        return categories.some(category => category.id === filter);
     }
 
     /** @type {CategoryFilter} */
@@ -650,16 +710,29 @@ function initVoiceJournalApp() {
     }
 
     /**
-     * @param {boolean} open
+     * Updates the active search query and persists it for page refreshes within the session.
+     * @param {string} query
      */
-    function setSearchPanelOpen(open) {
+    function setCurrentSearchQuery(query) {
+        currentSearchQuery = query;
+        safeStorageSet(sessionStorage, SESSION_KEY_SEARCH_QUERY, query.length > 0 ? query : null);
+    }
+
+    /**
+     * @param {boolean} open
+     * @param {{ focusInput?: boolean }} [options]
+     */
+    function setSearchPanelOpen(open, { focusInput = true } = {}) {
         searchPanel.classList.toggle('open', open);
         searchToggle.setAttribute('aria-expanded', String(open));
+        safeStorageSet(sessionStorage, SESSION_KEY_SEARCH_OPEN, open ? 'true' : null);
         if (open) {
             settingsPanel.classList.remove('open');
             settingsToggle.setAttribute('aria-expanded', 'false');
-            searchInput.focus();
-            searchInput.select();
+            if (focusInput) {
+                searchInput.focus();
+                searchInput.select();
+            }
         }
     }
 
@@ -672,6 +745,7 @@ function initVoiceJournalApp() {
         if (open) {
             searchPanel.classList.remove('open');
             searchToggle.setAttribute('aria-expanded', 'false');
+            safeStorageSet(sessionStorage, SESSION_KEY_SEARCH_OPEN, null);
         }
     }
 
@@ -701,7 +775,7 @@ function initVoiceJournalApp() {
             updateSearchControlsUi();
             return;
         }
-        currentSearchQuery = nextQuery;
+        setCurrentSearchQuery(nextQuery);
         updateSearchControlsUi();
 
         if (currentSearchQuery.length > 0 && currentCategoryFilter === null) {
@@ -748,6 +822,29 @@ function initVoiceJournalApp() {
             if (requestSeq !== categoriesRequestSeq) return;
             allCategories = categories; // Speichern für späteren Zugriff
             populateCategoryDropdown(categories);
+
+            // Gespeicherte Kategorie (oder aktuell gewählte Kategorie) nach dem Laden wiederherstellen
+            const targetFilter = currentCategoryFilter !== null
+                ? currentCategoryFilter
+                : parseCategoryFilterValue(
+                    safeStorageGet(localStorage, STORAGE_KEY_SELECTED_CATEGORY) || ''
+                );
+
+            if (isValidCategoryFilter(targetFilter, categories)) {
+                categorySelect.value = String(targetFilter);
+                fetchJournalEntries(targetFilter, false);
+            } else {
+                if (targetFilter !== null) {
+                    persistCategoryFilter(null);
+                }
+                if (currentSearchQuery.length > 0) {
+                    categorySelect.value = CATEGORY_ALL_FILTER;
+                    fetchJournalEntries(CATEGORY_ALL_FILTER, false);
+                } else {
+                    categorySelect.value = '';
+                    currentCategoryFilter = null;
+                }
+            }
         } catch (error) {
             if (requestSeq !== categoriesRequestSeq) return;
             if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -768,6 +865,13 @@ function initVoiceJournalApp() {
      * @param {CategoryDto[]} categories
      */
     function populateCategoryDropdown(categories) {
+        categorySelect.textContent = '';
+
+        const placeholderOption = document.createElement('option');
+        placeholderOption.value = '';
+        placeholderOption.textContent = '--Kategorie auswählen--';
+        categorySelect.appendChild(placeholderOption);
+
         const allOption = document.createElement('option');
         allOption.value = CATEGORY_ALL_FILTER;
         allOption.textContent = 'Alle Einträge';
@@ -798,6 +902,7 @@ function initVoiceJournalApp() {
             journalEntriesContainer.innerHTML = '';
             scrollSentinel.textContent = '';
             currentCategoryFilter = null;
+            persistCategoryFilter(null);
             hasMore = false;
             return;
         }
@@ -820,6 +925,7 @@ function initVoiceJournalApp() {
         if (!append) {
             currentPage = 1;
             currentCategoryFilter = filter;
+            persistCategoryFilter(filter);
             lastRenderedDate = null;
             hasMore = true;
             journalEntriesContainer.innerHTML = '';
@@ -1237,8 +1343,8 @@ function initVoiceJournalApp() {
             pageSize = clampPageSize(parsedPageSize);
             pageSizeInput.value = String(pageSize);
 
-            localStorage.setItem('voicejournal_api_host', apiHost);
-            localStorage.setItem('voicejournal_page_size', String(pageSize));
+            safeStorageSet(localStorage, STORAGE_KEY_API_HOST, apiHost);
+            safeStorageSet(localStorage, STORAGE_KEY_PAGE_SIZE, String(pageSize));
 
             // Laufende Requests abbrechen, UI zurücksetzen und neu laden
             if (searchDebounceTimer !== null) {
@@ -1246,13 +1352,13 @@ function initVoiceJournalApp() {
                 searchDebounceTimer = null;
             }
             searchInput.value = '';
-            currentSearchQuery = '';
+            setCurrentSearchQuery('');
             updateSearchControlsUi();
             cancelActiveEntriesRequest();
             journalEntriesContainer.innerHTML = '';
             journalEntriesContainer.appendChild(scrollSentinel);
             scrollSentinel.textContent = '';
-            categorySelect.innerHTML = '<option value="">--Bitte eine Kategorie auswählen--</option>';
+            categorySelect.innerHTML = '<option value="">--Kategorie auswählen--</option>';
             currentCategoryFilter = null;
             hasMore = false;
 
@@ -1547,7 +1653,7 @@ function initVoiceJournalApp() {
                         searchDebounceTimer = null;
                     }
                     searchInput.value = '';
-                    currentSearchQuery = '';
+                    setCurrentSearchQuery('');
                     updateSearchControlsUi();
                 }
 
@@ -1604,7 +1710,18 @@ function initVoiceJournalApp() {
         }
     });
 
-    // Initiales Laden der Kategorien
+    // Suchzustand aus SessionStorage wiederherstellen (bleibt bei Refresh erhalten)
+    const restoredSearchQuery = (safeStorageGet(sessionStorage, SESSION_KEY_SEARCH_QUERY) || '').trim();
+    if (restoredSearchQuery.length > 0) {
+        currentSearchQuery = restoredSearchQuery;
+        searchInput.value = restoredSearchQuery;
+    }
+    updateSearchControlsUi();
+    if (safeStorageGet(sessionStorage, SESSION_KEY_SEARCH_OPEN) === 'true') {
+        setSearchPanelOpen(true, { focusInput: false });
+    }
+
+    // Initiales Laden der Kategorien (stellt anschließend die zuletzt gewählte Kategorie wieder her)
     fetchCategories();
 }
 

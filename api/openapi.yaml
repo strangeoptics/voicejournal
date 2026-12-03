@@ -16,9 +16,13 @@ paths:
     get:
       operationId: getCategories
       summary: List all categories
+      description: >
+        Returns all user categories ordered by orderIndex ascending, followed by
+        the virtual read-only recycle-bin category (id = -1, "Gelöscht"). The
+        virtual recycle-bin category cannot be assigned to entries.
       responses:
         "200":
-          description: List of all categories
+          description: List of all categories (including virtual recycle bin id = -1)
           content:
             application/json:
               schema:
@@ -58,6 +62,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/JournalEntryDto"
+        "400":
+          description: Invalid request payload or stop_datetime earlier than start_datetime
+          content:
+            text/plain:
+              schema:
+                type: string
         "500":
           description: Could not retrieve the newly created entry
           content:
@@ -68,12 +78,16 @@ paths:
   /journalentries/category/{id}:
     get:
       operationId: getJournalEntriesByCategory
-      summary: List paginated active journal entries for a category
+      summary: List paginated journal entries for a category or the recycle bin
+      description: >
+        For regular categories (id > 0), returns active entries ordered by
+        start_datetime descending. For the virtual recycle-bin category (id = -1,
+        "Gelöscht"), returns soft-deleted entries ordered by deletion time descending.
       parameters:
         - name: id
           in: path
           required: true
-          description: Numeric category ID
+          description: Numeric category ID (use -1 for the virtual recycle bin "Gelöscht")
           schema:
             type: integer
             format: int32
@@ -81,7 +95,7 @@ paths:
         - $ref: "#/components/parameters/PageSizeParam"
       responses:
         "200":
-          description: Page of active journal entries in the given category
+          description: Page of journal entries in the given category (or soft-deleted entries for id = -1)
           content:
             application/json:
               schema:
@@ -115,14 +129,14 @@ paths:
               schema:
                 type: string
         "404":
-          description: Entry not found
+          description: Active entry not found
           content:
             text/plain:
               schema:
                 type: string
     put:
       operationId: updateJournalEntry
-      summary: Update an existing journal entry
+      summary: Update an existing active journal entry
       parameters:
         - $ref: "#/components/parameters/EntryIdParam"
       requestBody:
@@ -135,20 +149,20 @@ paths:
         "200":
           description: Entry updated
         "400":
-          description: Invalid or missing entry ID
+          description: Invalid or missing entry ID, invalid request payload, or stop_datetime earlier than start_datetime
           content:
             text/plain:
               schema:
                 type: string
         "404":
-          description: Entry not found
+          description: Active entry not found (soft-deleted entries cannot be edited)
           content:
             text/plain:
               schema:
                 type: string
     delete:
       operationId: deleteJournalEntry
-      summary: Soft-delete a journal entry (moves entry to recycle bin)
+      summary: Soft-delete an active journal entry (moves entry to recycle bin)
       parameters:
         - $ref: "#/components/parameters/EntryIdParam"
       responses:
@@ -161,7 +175,39 @@ paths:
               schema:
                 type: string
         "404":
-          description: Entry not found
+          description: Active entry not found
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /journalentries/{id}/restore:
+    post:
+      operationId: restoreJournalEntry
+      summary: Restore a soft-deleted journal entry from the recycle bin
+      parameters:
+        - $ref: "#/components/parameters/EntryIdParam"
+      responses:
+        "200":
+          description: Entry restored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JournalEntryDto"
+        "400":
+          description: Invalid or missing entry ID
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Deleted entry not found
+          content:
+            text/plain:
+              schema:
+                type: string
+        "500":
+          description: Could not retrieve the restored entry
           content:
             text/plain:
               schema:

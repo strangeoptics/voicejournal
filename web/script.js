@@ -1,5 +1,5 @@
 // @ts-check
-// Uses VoiceJournalApiClient, MAX_PAGE_SIZE, clampPageSize and OpenAPI DTO typedefs from api-client.js.
+// Uses VoiceJournalApiClient, MAX_PAGE_SIZE, CATEGORY_DELETED_ID, clampPageSize and OpenAPI DTO typedefs from api-client.js.
 
 /**
  * @template {HTMLElement} T
@@ -75,6 +75,25 @@ function formatTimeRange(startMs, stopMs, zoneId) {
         timeString += ` - ${endTimeString}`;
     }
     return timeString;
+}
+
+/**
+ * Formats start and optional stop epoch milliseconds with date and time (`dd.MM.yyyy HH:mm`)
+ * in the entry's timezone (used in the recycle bin where date headers are omitted).
+ * @param {number} startMs
+ * @param {number | null | undefined} stopMs
+ * @param {string | null | undefined} zoneId
+ * @returns {string}
+ */
+function formatDateTimeRange(startMs, stopMs, zoneId) {
+    const timeZone = resolveValidZoneId(zoneId);
+    const dateString = new Date(startMs).toLocaleDateString('de-DE', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        timeZone
+    });
+    return `${dateString} ${formatTimeRange(startMs, stopMs, zoneId)}`;
 }
 
 /**
@@ -348,6 +367,37 @@ function initVoiceJournalApp() {
     const newEntryButton = requireElementById('new-entry-button');
     /** @type {HTMLHeadingElement} */
     const modalTitle = requireElementById('modal-title');
+    /** @type {HTMLDivElement} */
+    const modalError = requireElementById('modal-error');
+
+    /**
+     * @param {string} message
+     */
+    function showModalError(message) {
+        modalError.textContent = message;
+        modalError.hidden = false;
+    }
+
+    function clearModalError() {
+        modalError.textContent = '';
+        modalError.hidden = true;
+    }
+
+    /**
+     * @param {number | null} categoryId
+     * @returns {boolean}
+     */
+    function isRecycleBinCategory(categoryId) {
+        return categoryId === CATEGORY_DELETED_ID;
+    }
+
+    /**
+     * @param {CategoryDto} category
+     * @returns {boolean}
+     */
+    function isRealCategory(category) {
+        return category.id !== CATEGORY_DELETED_ID;
+    }
 
     /** @type {JournalEntryDto | null} */
     let currentEditingEntry = null;
@@ -400,12 +450,20 @@ function initVoiceJournalApp() {
         if (isLoading) return;
         isLoading = true;
 
+        const isRecycleBin = isRecycleBinCategory(categoryId);
+
         if (!append) {
             currentPage = 1;
             currentCategoryId = categoryId;
             lastRenderedDate = null;
             hasMore = true;
             journalEntriesContainer.innerHTML = '';
+            if (isRecycleBin) {
+                const banner = document.createElement('div');
+                banner.classList.add('recycle-bin-banner');
+                banner.textContent = 'Papierkorb (schreibgeschützt) – Gelöschte Einträge können hier wiederhergestellt werden.';
+                journalEntriesContainer.appendChild(banner);
+            }
             journalEntriesContainer.appendChild(scrollSentinel);
             scrollSentinel.textContent = 'Lade Einträge...';
         } else {
@@ -418,7 +476,9 @@ function initVoiceJournalApp() {
                 ? MAX_PAGE_SIZE
                 : pageSize;
             const effectivePageSize = clampPageSize(requestedSize);
-            const showDateHeaders = selectedCategory ? selectedCategory.showDate : true;
+            const showDateHeaders = isRecycleBin
+                ? false
+                : (selectedCategory ? selectedCategory.showDate : true);
 
             const entries = await apiClient.getJournalEntriesByCategory(
                 categoryId,
@@ -426,7 +486,7 @@ function initVoiceJournalApp() {
                 effectivePageSize
             );
 
-            displayJournalEntries(entries, { append, showDateHeaders });
+            displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin });
 
             // Check if we reached the end using the same clamped limit as the server (1..500)
             if (entries.length < effectivePageSize) {
@@ -455,17 +515,23 @@ function initVoiceJournalApp() {
     /**
      * Journal-Einträge als Chat-Liste anzeigen
      * @param {JournalEntryDto[]} entries
-     * @param {{ append: boolean, showDateHeaders: boolean }} options
+     * @param {{ append: boolean, showDateHeaders: boolean, isRecycleBin: boolean }} options
      */
-    function displayJournalEntries(entries, { append, showDateHeaders }) {
+    function displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin }) {
         if (entries.length === 0 && !append) {
-            journalEntriesContainer.innerHTML = '<p>Keine Einträge für diese Kategorie gefunden.</p>';
+            const emptyMessage = document.createElement('p');
+            emptyMessage.textContent = isRecycleBin
+                ? 'Der Papierkorb ist leer.'
+                : 'Keine Einträge für diese Kategorie gefunden.';
+            journalEntriesContainer.appendChild(emptyMessage);
             return;
         }
 
-        const sortedEntries = [...entries].sort((a, b) => b.start_datetime - a.start_datetime);
+        const orderedEntries = isRecycleBin
+            ? entries
+            : [...entries].sort((a, b) => b.start_datetime - a.start_datetime);
 
-        sortedEntries.forEach(entry => {
+        orderedEntries.forEach(entry => {
             if (showDateHeaders) {
                 const dateString = formatDateHeader(entry.start_datetime, entry.zoneId);
                 if (dateString !== lastRenderedDate) {
@@ -479,88 +545,93 @@ function initVoiceJournalApp() {
 
             const bubble = document.createElement('div');
             bubble.classList.add('journal-entry');
+            if (isRecycleBin) {
+                bubble.classList.add('deleted-entry');
+            }
             bubble.dataset.id = entry.id;
 
-            // Long Click Logic für das Öffnen des Modals
-            /** @type {ReturnType<typeof setTimeout> | null} */
-            let pressTimer = null;
-            let startX = 0;
-            let startY = 0;
+            if (!isRecycleBin) {
+                // Long Click Logic für das Öffnen des Modals (nur für aktive Einträge)
+                /** @type {ReturnType<typeof setTimeout> | null} */
+                let pressTimer = null;
+                let startX = 0;
+                let startY = 0;
 
-            /** @param {MouseEvent | TouchEvent} e */
-            const startPress = (e) => {
-                // Ignore checkbox clicks
-                if (e.target instanceof HTMLInputElement && e.target.type === 'checkbox') return;
+                /** @param {MouseEvent | TouchEvent} e */
+                const startPress = (e) => {
+                    // Ignore checkbox clicks
+                    if (e.target instanceof HTMLInputElement && e.target.type === 'checkbox') return;
 
-                if (e instanceof MouseEvent && e.button !== 0) return;
+                    if (e instanceof MouseEvent && e.button !== 0) return;
 
-                // Koordinaten speichern
-                if ('touches' in e && e.touches.length > 0) {
-                    startX = e.touches[0].clientX;
-                    startY = e.touches[0].clientY;
-                } else if (e instanceof MouseEvent) {
-                    startX = e.clientX;
-                    startY = e.clientY;
-                }
+                    // Koordinaten speichern
+                    if ('touches' in e && e.touches.length > 0) {
+                        startX = e.touches[0].clientX;
+                        startY = e.touches[0].clientY;
+                    } else if (e instanceof MouseEvent) {
+                        startX = e.clientX;
+                        startY = e.clientY;
+                    }
 
-                if (pressTimer === null) {
-                    pressTimer = setTimeout(() => {
-                        openEditModal(entry);
+                    if (pressTimer === null) {
+                        pressTimer = setTimeout(() => {
+                            openEditModal(entry);
+                            pressTimer = null;
+                        }, 600); // 600ms für Long Click
+                    }
+                };
+
+                const cancelPress = () => {
+                    if (pressTimer !== null) {
+                        clearTimeout(pressTimer);
                         pressTimer = null;
-                    }, 600); // 600ms für Long Click
-                }
-            };
+                    }
+                };
 
-            const cancelPress = () => {
-                if (pressTimer !== null) {
-                    clearTimeout(pressTimer);
-                    pressTimer = null;
-                }
-            };
+                /**
+                 * Überprüfen, ob die Maus/Finger bewegt wurde um Long Press abzubrechen (z.B. beim Text markieren)
+                 * @param {MouseEvent | TouchEvent} e
+                 */
+                const checkMove = (e) => {
+                    if (pressTimer === null) return;
 
-            /**
-             * Überprüfen, ob die Maus/Finger bewegt wurde um Long Press abzubrechen (z.B. beim Text markieren)
-             * @param {MouseEvent | TouchEvent} e
-             */
-            const checkMove = (e) => {
-                if (pressTimer === null) return;
+                    let currentX = startX;
+                    let currentY = startY;
+                    if ('touches' in e && e.touches.length > 0) {
+                        currentX = e.touches[0].clientX;
+                        currentY = e.touches[0].clientY;
+                    } else if (e instanceof MouseEvent) {
+                        currentX = e.clientX;
+                        currentY = e.clientY;
+                    }
 
-                let currentX = startX;
-                let currentY = startY;
-                if ('touches' in e && e.touches.length > 0) {
-                    currentX = e.touches[0].clientX;
-                    currentY = e.touches[0].clientY;
-                } else if (e instanceof MouseEvent) {
-                    currentX = e.clientX;
-                    currentY = e.clientY;
-                }
+                    // Wenn Bewegung > 10 Pixel, dann abbrechen
+                    if (Math.abs(currentX - startX) > 10 || Math.abs(currentY - startY) > 10) {
+                        cancelPress();
+                    }
+                };
 
-                // Wenn Bewegung > 10 Pixel, dann abbrechen
-                if (Math.abs(currentX - startX) > 10 || Math.abs(currentY - startY) > 10) {
-                    cancelPress();
-                }
-            };
+                bubble.addEventListener('mousedown', startPress);
+                bubble.addEventListener('touchstart', startPress, { passive: true });
 
-            bubble.addEventListener('mousedown', startPress);
-            bubble.addEventListener('touchstart', startPress, { passive: true });
+                bubble.addEventListener('mouseup', cancelPress);
+                bubble.addEventListener('mouseleave', cancelPress);
+                bubble.addEventListener('touchend', cancelPress);
 
-            bubble.addEventListener('mouseup', cancelPress);
-            bubble.addEventListener('mouseleave', cancelPress);
-            bubble.addEventListener('touchend', cancelPress);
+                // Bei Bewegung prüfen (statt direkt abzubrechen bei touchmove)
+                bubble.addEventListener('touchmove', checkMove, { passive: true });
+                bubble.addEventListener('mousemove', checkMove);
 
-            // Bei Bewegung prüfen (statt direkt abzubrechen bei touchmove)
-            bubble.addEventListener('touchmove', checkMove, { passive: true });
-            bubble.addEventListener('mousemove', checkMove);
+                // Prevent context menu on long press
+                bubble.addEventListener('contextmenu', (e) => {
+                    e.preventDefault();
+                    return false;
+                });
+            }
 
-            // Prevent context menu on long press
-            bubble.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                return false;
-            });
-
-            // Checkbox Logic
+            // Checkbox Logic (deaktiviert im Papierkorb)
             let isCheckable = false;
-            if (entry.categoryIds && entry.categoryIds.length > 0) {
+            if (!isRecycleBin && entry.categoryIds && entry.categoryIds.length > 0) {
                 entry.categoryIds.forEach(catId => {
                     const cat = allCategories.find(c => c.id === catId);
                     if (cat && cat.checkable) {
@@ -613,11 +684,9 @@ function initVoiceJournalApp() {
 
             const timestamp = document.createElement('span');
             timestamp.classList.add('timestamp');
-            timestamp.textContent = formatTimeRange(
-                entry.start_datetime,
-                entry.stop_datetime,
-                entry.zoneId
-            );
+            timestamp.textContent = isRecycleBin
+                ? formatDateTimeRange(entry.start_datetime, entry.stop_datetime, entry.zoneId)
+                : formatTimeRange(entry.start_datetime, entry.stop_datetime, entry.zoneId);
 
             const footer = document.createElement('div');
             footer.classList.add('entry-footer');
@@ -627,7 +696,7 @@ function initVoiceJournalApp() {
 
             if (entry.categoryIds && entry.categoryIds.length > 0) {
                 const otherCategories = entry.categoryIds
-                    .filter(id => id !== currentCategoryId)
+                    .filter(id => id !== currentCategoryId && id !== CATEGORY_DELETED_ID)
                     .map(id => {
                         const cat = allCategories.find(c => c.id === id);
                         return cat ? cat.category : '';
@@ -645,7 +714,39 @@ function initVoiceJournalApp() {
             }
 
             footer.appendChild(categoriesDiv);
-            footer.appendChild(timestamp);
+            if (isRecycleBin) {
+                const metaDiv = document.createElement('div');
+                metaDiv.classList.add('entry-footer-meta');
+
+                const restoreButton = document.createElement('button');
+                restoreButton.type = 'button';
+                restoreButton.classList.add('restore-entry-button');
+                restoreButton.textContent = 'Wiederherstellen';
+                restoreButton.addEventListener('click', async () => {
+                    restoreButton.disabled = true;
+                    restoreButton.textContent = 'Stelle wieder her...';
+                    try {
+                        await apiClient.restoreJournalEntry(entry.id);
+                        bubble.remove();
+                        if (!journalEntriesContainer.querySelector('.journal-entry') && !hasMore) {
+                            const emptyMessage = document.createElement('p');
+                            emptyMessage.textContent = 'Der Papierkorb ist leer.';
+                            journalEntriesContainer.insertBefore(emptyMessage, scrollSentinel);
+                        }
+                    } catch (error) {
+                        console.error('Fehler beim Wiederherstellen des Eintrags:', error);
+                        restoreButton.disabled = false;
+                        restoreButton.textContent = 'Wiederherstellen';
+                        alert('Fehler beim Wiederherstellen des Eintrags.');
+                    }
+                });
+
+                metaDiv.appendChild(restoreButton);
+                metaDiv.appendChild(timestamp);
+                footer.appendChild(metaDiv);
+            } else {
+                footer.appendChild(timestamp);
+            }
 
             bubble.appendChild(footer);
 
@@ -699,6 +800,7 @@ function initVoiceJournalApp() {
      */
     function openEditModal(entry) {
         currentEditingEntry = entry;
+        clearModalError();
 
         if (entry) {
             modalTitle.textContent = 'Eintrag bearbeiten';
@@ -724,39 +826,45 @@ function initVoiceJournalApp() {
             editEndDateInput.value = '';
         }
 
-        // Kategorien Checkboxen generieren
+        // Kategorien Checkboxen generieren (virtuelle Kategorie "Gelöscht" ausblenden)
         editCategoriesContainer.innerHTML = '';
         const currentSelectedCategoryId = parseInt(categorySelect.value, 10);
 
-        allCategories.forEach(category => {
-            const label = document.createElement('label');
-            label.classList.add('category-checkbox');
+        allCategories
+            .filter(isRealCategory)
+            .sort((a, b) => a.orderIndex - b.orderIndex)
+            .forEach(category => {
+                const label = document.createElement('label');
+                label.classList.add('category-checkbox');
 
-            const checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.value = String(category.id);
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.value = String(category.id);
 
-            if (entry) {
-                // Bearbeiten: Prüfen ob die Kategorie dem Eintrag zugeordnet ist
-                if (entry.categoryIds && entry.categoryIds.includes(category.id)) {
-                    checkbox.checked = true;
+                if (entry) {
+                    // Bearbeiten: Prüfen ob die Kategorie dem Eintrag zugeordnet ist
+                    if (entry.categoryIds && entry.categoryIds.includes(category.id)) {
+                        checkbox.checked = true;
+                    }
+                } else {
+                    // Neu: Aktuell ausgewählte echte Kategorie vorselektieren
+                    if (!Number.isNaN(currentSelectedCategoryId)
+                        && currentSelectedCategoryId !== CATEGORY_DELETED_ID
+                        && category.id === currentSelectedCategoryId) {
+                        checkbox.checked = true;
+                    }
                 }
-            } else {
-                // Neu: Aktuell ausgewählte Kategorie vorselektieren
-                if (category.id === currentSelectedCategoryId) {
-                    checkbox.checked = true;
-                }
-            }
 
-            label.appendChild(checkbox);
-            label.appendChild(document.createTextNode(' ' + category.category));
-            editCategoriesContainer.appendChild(label);
-        });
+                label.appendChild(checkbox);
+                label.appendChild(document.createTextNode(' ' + category.category));
+                editCategoriesContainer.appendChild(label);
+            });
 
         modal.style.display = 'block';
     }
 
     function closeEditModal() {
+        clearModalError();
         modal.style.display = 'none';
         currentEditingEntry = null;
     }
@@ -781,24 +889,50 @@ function initVoiceJournalApp() {
     }
 
     async function saveEntry() {
+        clearModalError();
+
         const newContent = editContentTextarea.value;
         const targetZoneId = currentEditingEntry
             ? (currentEditingEntry.zoneId ?? null)
             : getBrowserZoneId();
 
-        const newStartDatetime = parseDateTimeLocalInZone(editDateInput.value, targetZoneId);
+        const startDateString = editDateInput.value.trim();
+        if (!startDateString) {
+            showModalError('Bitte eine gültige Startzeit angeben.');
+            editDateInput.focus();
+            return;
+        }
 
-        const newEndDateString = editEndDateInput.value;
+        const newStartDatetime = parseDateTimeLocalInZone(startDateString, targetZoneId);
+        if (!Number.isFinite(newStartDatetime)) {
+            showModalError('Bitte eine gültige Startzeit angeben.');
+            editDateInput.focus();
+            return;
+        }
+
+        const newEndDateString = editEndDateInput.value.trim();
         /** @type {number | null} */
         let newStopDatetime = null;
         if (newEndDateString) {
             newStopDatetime = parseDateTimeLocalInZone(newEndDateString, targetZoneId);
+            if (!Number.isFinite(newStopDatetime)) {
+                showModalError('Bitte eine gültige Endzeit angeben.');
+                editEndDateInput.focus();
+                return;
+            }
+            if (newStopDatetime < newStartDatetime) {
+                showModalError('Die Endzeit darf nicht vor der Startzeit liegen.');
+                editEndDateInput.focus();
+                return;
+            }
         }
 
-        // Ausgewählte Kategorien sammeln
+        // Ausgewählte echte Kategorien sammeln
         const selectedCategoryIds = Array.from(
             editCategoriesContainer.querySelectorAll('input[type="checkbox"]:checked')
-        ).map(cb => parseInt(/** @type {HTMLInputElement} */ (cb).value, 10));
+        )
+            .map(cb => parseInt(/** @type {HTMLInputElement} */ (cb).value, 10))
+            .filter(id => !Number.isNaN(id) && id !== CATEGORY_DELETED_ID);
 
         try {
             if (currentEditingEntry) {
@@ -905,6 +1039,8 @@ function initVoiceJournalApp() {
     cancelButton.addEventListener('click', closeEditModal);
     saveButton.addEventListener('click', saveEntry);
     deleteButton.addEventListener('click', deleteEntry);
+    editDateInput.addEventListener('input', clearModalError);
+    editEndDateInput.addEventListener('input', clearModalError);
     window.addEventListener('click', (event) => {
         if (event.target === modal) {
             closeEditModal();

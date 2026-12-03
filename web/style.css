@@ -178,3 +178,45 @@ h1 {
     font-size: 0.75em;
     color: #555;
 }
+
+.recycle-bin-banner {
+    background-color: #ffebee;
+    color: #8a1c1c;
+    border: 1px solid #ffcdd2;
+    border-radius: 6px;
+    padding: 10px 14px;
+    margin-bottom: 8px;
+    font-size: 0.9em;
+    text-align: center;
+}
+
+.journal-entry.deleted-entry {
+    background-color: #f8f2f2;
+    border-left: 3px solid #e57373;
+}
+
+.entry-footer-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.restore-entry-button {
+    padding: 4px 10px;
+    font-size: 0.8em;
+    border: 1px solid #2e7d32;
+    border-radius: 4px;
+    background-color: #e8f5e9;
+    color: #1b5e20;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.restore-entry-button:hover:not(:disabled) {
+    background-color: #c8e6c9;
+}
+
+.restore-entry-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}

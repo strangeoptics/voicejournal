@@ -77,7 +77,8 @@ class WebServerContractTest {
             "/categories" to setOf("get"),
             "/journalentries" to setOf("get", "post"),
             "/journalentries/category/{id}" to setOf("get"),
-            "/journalentries/{id}" to setOf("get", "put", "delete")
+            "/journalentries/{id}" to setOf("get", "put", "delete"),
+            "/journalentries/{id}/restore" to setOf("post")
         )
         assertEquals(expectedPaths, parseOpenApiPaths(yamlLines))
     }
@@ -196,6 +197,91 @@ class WebServerContractTest {
         val deleteResponse = client.delete("/journalentries/${createdDto.id}")
         assertEquals(HttpStatusCode.NoContent, deleteResponse.status)
         assertEquals(HttpStatusCode.NotFound, client.get("/journalentries/${createdDto.id}").status)
+
+        // Recycle bin returns soft-deleted entries, while PUT/DELETE on soft-deleted entry return 404
+        val deletedListResponse = client.get("/journalentries/category/-1?page=1&pageSize=10")
+        assertEquals(HttpStatusCode.OK, deletedListResponse.status)
+        val deletedList = json.parseToJsonElement(deletedListResponse.bodyAsText()).jsonArray
+        assertEquals(1, deletedList.size)
+        assertEquals(
+            HttpStatusCode.NotFound,
+            client.put("/journalentries/${createdDto.id}") {
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(JournalEntryDto.serializer(), updatePayload))
+            }.status
+        )
+        assertEquals(HttpStatusCode.NotFound, client.delete("/journalentries/${createdDto.id}").status)
+
+        // POST /journalentries/{id}/restore restores soft-deleted entry
+        assertEquals(HttpStatusCode.BadRequest, client.post("/journalentries/not-a-uuid/restore").status)
+        assertEquals(HttpStatusCode.NotFound, client.post("/journalentries/${UUID.randomUUID()}/restore").status)
+
+        val restoreResponse = client.post("/journalentries/${createdDto.id}/restore")
+        assertEquals(HttpStatusCode.OK, restoreResponse.status)
+        val restoredDto = json.decodeFromString(JournalEntryDto.serializer(), restoreResponse.bodyAsText())
+        assertEquals(createdDto.id, restoredDto.id)
+        assertEquals("Aktualisierte Reisenotiz", restoredDto.content)
+
+        // Restoring an already active entry returns 404
+        assertEquals(HttpStatusCode.NotFound, client.post("/journalentries/${createdDto.id}/restore").status)
+        assertEquals(HttpStatusCode.OK, client.get("/journalentries/${createdDto.id}").status)
+    }
+
+    @Test
+    fun postAndPut_rejectInvalidDatesAndMalformedPayloadsWithBadRequest() = testApplication {
+        val fakeDataSource = FakeWebServerDataSource()
+
+        application {
+            configureWebServerApi(fakeDataSource)
+        }
+
+        // POST with stop_datetime < start_datetime
+        val invalidRangeCreate = CreateJournalEntryDto(
+            content = "Ungültiger Zeitraum",
+            start_datetime = 1730003600000L,
+            stop_datetime = 1730000000000L,
+            hasImage = false,
+            checked = false,
+            categoryIds = listOf(1),
+            zoneId = "Europe/Berlin"
+        )
+        val postInvalidRange = client.post("/journalentries") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(CreateJournalEntryDto.serializer(), invalidRangeCreate))
+        }
+        assertEquals(HttpStatusCode.BadRequest, postInvalidRange.status)
+
+        // POST with null start_datetime (e.g. from NaN in JS)
+        val postNullStart = client.post("/journalentries") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"content":"x","start_datetime":null,"hasImage":false,"categoryIds":[1]}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, postNullStart.status)
+
+        // PUT with stop_datetime < start_datetime
+        val existingId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+        val invalidRangeUpdate = JournalEntryDto(
+            id = existingId,
+            content = "Ungültiger Zeitraum",
+            start_datetime = 1730003600000L,
+            stop_datetime = 1730000000000L,
+            hasImage = false,
+            checked = false,
+            categoryIds = listOf(1),
+            zoneId = "Europe/Berlin"
+        )
+        val putInvalidRange = client.put("/journalentries/$existingId") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(JournalEntryDto.serializer(), invalidRangeUpdate))
+        }
+        assertEquals(HttpStatusCode.BadRequest, putInvalidRange.status)
+
+        // PUT with null start_datetime
+        val putNullStart = client.put("/journalentries/$existingId") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"id":"$existingId","content":"x","start_datetime":null,"hasImage":false,"checked":false,"categoryIds":[1]}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, putNullStart.status)
     }
 
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
@@ -374,6 +460,13 @@ class WebServerContractTest {
             lastCategoryId = categoryId
             lastLimit = limit
             lastOffset = offset
+            if (categoryId == -1) {
+                return entries.values
+                    .filter { it.entry.deletedAt != null }
+                    .sortedByDescending { it.entry.deletedAt }
+                    .drop(offset)
+                    .take(limit)
+            }
             return entries.values
                 .filter { it.entry.deletedAt == null && it.categories.any { c -> c.id == categoryId } }
                 .sortedByDescending { it.entry.start_datetime }
@@ -383,6 +476,9 @@ class WebServerContractTest {
 
         override suspend fun getEntryById(id: UUID): EntryWithCategories? =
             entries[id]?.takeIf { it.entry.deletedAt == null }
+
+        override suspend fun getEntryByIdIncludingDeleted(id: UUID): EntryWithCategories? =
+            entries[id]
 
         override suspend fun getCategoriesByIds(ids: List<Int>): List<Category> =
             categories.filter { it.id in ids }
@@ -403,6 +499,13 @@ class WebServerContractTest {
             val existing = entries[entryId] ?: return
             entries[entryId] = existing.copy(
                 entry = existing.entry.copy(deletedAt = System.currentTimeMillis())
+            )
+        }
+
+        override suspend fun restoreEntry(entryId: UUID) {
+            val existing = entries[entryId] ?: return
+            entries[entryId] = existing.copy(
+                entry = existing.entry.copy(deletedAt = null)
             )
         }
     }

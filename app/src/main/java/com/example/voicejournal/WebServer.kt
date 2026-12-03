@@ -18,8 +18,10 @@ import io.ktor.server.application.install
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
+import io.ktor.server.request.ContentTransformationException
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.delete
@@ -27,6 +29,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.time.ZoneId
 import java.util.UUID
@@ -40,11 +43,13 @@ internal interface WebServerDataSource {
         offset: Int
     ): List<EntryWithCategories>
     suspend fun getEntryById(id: UUID): EntryWithCategories?
+    suspend fun getEntryByIdIncludingDeleted(id: UUID): EntryWithCategories?
     suspend fun getCategoriesByIds(ids: List<Int>): List<Category>
     suspend fun insert(entry: JournalEntry, categories: List<Category>)
     fun notifyEntryCreated(entryId: UUID)
     suspend fun update(entry: JournalEntry, categories: List<Category>)
     suspend fun softDeleteEntry(entryId: UUID)
+    suspend fun restoreEntry(entryId: UUID)
 }
 
 private class RepositoryWebServerDataSource(
@@ -66,6 +71,9 @@ private class RepositoryWebServerDataSource(
     override suspend fun getEntryById(id: UUID): EntryWithCategories? =
         repository.getEntryById(id)
 
+    override suspend fun getEntryByIdIncludingDeleted(id: UUID): EntryWithCategories? =
+        repository.getEntryByIdIncludingDeleted(id)
+
     override suspend fun getCategoriesByIds(ids: List<Int>): List<Category> =
         repository.getCategoriesByIds(ids)
 
@@ -81,6 +89,9 @@ private class RepositoryWebServerDataSource(
 
     override suspend fun softDeleteEntry(entryId: UUID) =
         repository.softDeleteEntry(entryId)
+
+    override suspend fun restoreEntry(entryId: UUID) =
+        repository.restoreEntries(setOf(entryId))
 }
 
 class WebServer(private val repository: JournalRepository) {
@@ -177,7 +188,23 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             call.respond(entry.toDto())
         }
         post("/journalentries") {
-            val createDto = call.receive<CreateJournalEntryDto>()
+            val createDto = try {
+                call.receive<CreateJournalEntryDto>()
+            } catch (e: Exception) {
+                if (e is BadRequestException || e is ContentTransformationException || e is SerializationException) {
+                    call.respond(HttpStatusCode.BadRequest, "Invalid journal entry payload")
+                    return@post
+                }
+                throw e
+            }
+
+            if (createDto.stop_datetime != null && createDto.stop_datetime < createDto.start_datetime) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    "stop_datetime must not be earlier than start_datetime"
+                )
+                return@post
+            }
 
             val entry = JournalEntry(
                 content = createDto.content,
@@ -209,7 +236,23 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
                 return@put
             }
 
-            val journalEntryDto = call.receive<JournalEntryDto>()
+            val journalEntryDto = try {
+                call.receive<JournalEntryDto>()
+            } catch (e: Exception) {
+                if (e is BadRequestException || e is ContentTransformationException || e is SerializationException) {
+                    call.respond(HttpStatusCode.BadRequest, "Invalid journal entry payload")
+                    return@put
+                }
+                throw e
+            }
+
+            if (journalEntryDto.stop_datetime != null && journalEntryDto.stop_datetime < journalEntryDto.start_datetime) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    "stop_datetime must not be earlier than start_datetime"
+                )
+                return@put
+            }
 
             val existingEntry = dataSource.getEntryById(id)
             if (existingEntry == null) {
@@ -251,6 +294,30 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
 
             dataSource.softDeleteEntry(entryWithCategories.entry.id)
             call.respond(HttpStatusCode.NoContent)
+        }
+        post("/journalentries/{id}/restore") {
+            val id = call.parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+            if (id == null) {
+                call.respond(HttpStatusCode.BadRequest, "Invalid or missing entry ID")
+                return@post
+            }
+
+            val deletedEntry = dataSource.getEntryByIdIncludingDeleted(id)
+            if (deletedEntry == null || deletedEntry.entry.deletedAt == null) {
+                call.respond(HttpStatusCode.NotFound, "Deleted entry not found")
+                return@post
+            }
+
+            dataSource.restoreEntry(deletedEntry.entry.id)
+            val restoredEntry = dataSource.getEntryById(deletedEntry.entry.id)
+            if (restoredEntry != null) {
+                call.respond(HttpStatusCode.OK, restoredEntry.toDto())
+            } else {
+                call.respond(
+                    HttpStatusCode.InternalServerError,
+                    "Could not retrieve the restored entry."
+                )
+            }
         }
     }
 }

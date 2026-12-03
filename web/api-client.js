@@ -15,6 +15,9 @@ const DEFAULT_PAGE_SIZE = 10;
 /** Matches `WebServer.MAX_PAGE_SIZE` and `PageSizeParam.maximum` in `api/openapi.yaml`. */
 const MAX_PAGE_SIZE = 500;
 
+/** Matches `JournalConstants.CATEGORY_DELETED_ID` (virtual read-only recycle bin "Gelöscht"). */
+const CATEGORY_DELETED_ID = -1;
+
 /**
  * Clamps a requested page number to the server's valid range (>= 1).
  * @param {number} page
@@ -178,5 +181,23 @@ class VoiceJournalApiClient {
         if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
         }
+    }
+
+    /**
+     * POST /journalentries/{id}/restore
+     * @param {string} id Entry UUID
+     * @returns {Promise<JournalEntryDto>}
+     */
+    async restoreJournalEntry(id) {
+        const response = await fetch(
+            `${this.baseUrl}/journalentries/${encodeURIComponent(id)}/restore`,
+            {
+                method: 'POST'
+            }
+        );
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        return /** @type {Promise<JournalEntryDto>} */ (response.json());
     }
 }

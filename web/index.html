@@ -41,10 +41,11 @@
         <div class="modal-content">
             <span class="close-button">&times;</span>
             <h2 id="modal-title">Eintrag bearbeiten</h2>
+            <div id="modal-error" class="modal-error" role="alert" hidden></div>
             <div class="date-row">
                 <div class="date-group">
                     <label for="edit-date">Startzeit:</label>
-                    <input type="datetime-local" id="edit-date">
+                    <input type="datetime-local" id="edit-date" required>
                 </div>
                 <div class="date-group">
                     <label for="edit-end-date">Endzeit:</label>

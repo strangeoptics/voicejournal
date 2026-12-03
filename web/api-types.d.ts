@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List all categories */
+        /**
+         * List all categories
+         * @description Returns all user categories ordered by orderIndex ascending, followed by the virtual read-only recycle-bin category (id = -1, "Gelöscht"). The virtual recycle-bin category cannot be assigned to entries.
+         */
         get: operations["getCategories"];
         put?: never;
         post?: never;
@@ -46,7 +49,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List paginated active journal entries for a category */
+        /**
+         * List paginated journal entries for a category or the recycle bin
+         * @description For regular categories (id > 0), returns active entries ordered by start_datetime descending. For the virtual recycle-bin category (id = -1, "Gelöscht"), returns soft-deleted entries ordered by deletion time descending.
+         */
         get: operations["getJournalEntriesByCategory"];
         put?: never;
         post?: never;
@@ -65,11 +71,28 @@ export interface paths {
         };
         /** Fetch a single active journal entry by UUID */
         get: operations["getJournalEntryById"];
-        /** Update an existing journal entry */
+        /** Update an existing active journal entry */
         put: operations["updateJournalEntry"];
         post?: never;
-        /** Soft-delete a journal entry (moves entry to recycle bin) */
+        /** Soft-delete an active journal entry (moves entry to recycle bin) */
         delete: operations["deleteJournalEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/journalentries/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a soft-deleted journal entry from the recycle bin */
+        post: operations["restoreJournalEntry"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -170,7 +193,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description List of all categories */
+            /** @description List of all categories (including virtual recycle bin id = -1) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -228,6 +251,15 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntryDto"];
                 };
             };
+            /** @description Invalid request payload or stop_datetime earlier than start_datetime */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Could not retrieve the newly created entry */
             500: {
                 headers: {
@@ -249,14 +281,14 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Numeric category ID */
+                /** @description Numeric category ID (use -1 for the virtual recycle bin "Gelöscht") */
                 id: number;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Page of active journal entries in the given category */
+            /** @description Page of journal entries in the given category (or soft-deleted entries for id = -1) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -306,7 +338,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Entry not found */
+            /** @description Active entry not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -340,7 +372,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid or missing entry ID */
+            /** @description Invalid or missing entry ID, invalid request payload, or stop_datetime earlier than start_datetime */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -349,7 +381,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Entry not found */
+            /** @description Active entry not found (soft-deleted entries cannot be edited) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -388,8 +420,58 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Entry not found */
+            /** @description Active entry not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    restoreJournalEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Journal entry UUID */
+                id: components["parameters"]["EntryIdParam"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Entry restored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntryDto"];
+                };
+            };
+            /** @description Invalid or missing entry ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Deleted entry not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Could not retrieve the restored entry */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

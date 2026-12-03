@@ -110,6 +110,10 @@ h1 {
     margin: 0;
 }
 
+.entry-blank-line {
+    margin: 0;
+}
+
 .entry-heading {
     margin: 0 0 2px 0;
     color: inherit;

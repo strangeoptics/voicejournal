@@ -297,17 +297,28 @@ function renderEntryContent(container, rawContent, searchQuery = '') {
 
     const flushBody = () => {
         if (bodyBuffer.length === 0) return;
-        const text = bodyBuffer.join('\n');
-        const endsWithEmptyLine = text.length === 0 || text.endsWith('\n');
-        const endsWithBlankLine = bodyBuffer[bodyBuffer.length - 1].trim().length === 0;
-        const p = document.createElement('div');
-        p.classList.add('entry-paragraph');
-        appendHighlightedText(p, text, highlightRegex);
-        if (endsWithEmptyLine) {
-            p.appendChild(document.createElement('br'));
+        let trailingBlankLines = 0;
+        while (
+            bodyBuffer.length > 0 &&
+            bodyBuffer[bodyBuffer.length - 1].trim().length === 0
+        ) {
+            bodyBuffer.pop();
+            trailingBlankLines++;
         }
-        container.appendChild(p);
-        lastBodyEndedWithBlankLine = endsWithBlankLine;
+        if (bodyBuffer.length > 0) {
+            const p = document.createElement('div');
+            p.classList.add('entry-paragraph');
+            appendHighlightedText(p, bodyBuffer.join('\n'), highlightRegex);
+            container.appendChild(p);
+        }
+        for (let i = 0; i < trailingBlankLines; i++) {
+            const blank = document.createElement('div');
+            blank.classList.add('entry-blank-line');
+            blank.setAttribute('aria-hidden', 'true');
+            blank.appendChild(document.createElement('br'));
+            container.appendChild(blank);
+        }
+        lastBodyEndedWithBlankLine = trailingBlankLines > 0;
         hasRenderedBlock = true;
         bodyBuffer = [];
     };

@@ -102,17 +102,26 @@ class VoiceJournalApiClient {
     }
 
     /**
-     * GET /journalentries?page={page}&pageSize={pageSize}
+     * GET /journalentries?page={page}&pageSize={pageSize}&q={query}
      * @param {number} [page=1]
      * @param {number} [pageSize=DEFAULT_PAGE_SIZE]
      * @param {AbortSignal} [signal]
+     * @param {string} [query='']
      * @returns {Promise<JournalEntryDto[]>}
      */
-    async getJournalEntries(page = 1, pageSize = DEFAULT_PAGE_SIZE, signal) {
+    async getJournalEntries(page = 1, pageSize = DEFAULT_PAGE_SIZE, signal, query = '') {
         const safePage = clampPage(page);
         const safeSize = clampPageSize(pageSize);
+        const params = new URLSearchParams({
+            page: String(safePage),
+            pageSize: String(safeSize)
+        });
+        const trimmedQuery = typeof query === 'string' ? query.trim() : '';
+        if (trimmedQuery) {
+            params.set('q', trimmedQuery);
+        }
         const response = await fetch(
-            `${this.baseUrl}/journalentries?page=${safePage}&pageSize=${safeSize}`,
+            `${this.baseUrl}/journalentries?${params.toString()}`,
             { signal }
         );
         if (!response.ok) {
@@ -122,18 +131,27 @@ class VoiceJournalApiClient {
     }
 
     /**
-     * GET /journalentries/category/{id}?page={page}&pageSize={pageSize}
+     * GET /journalentries/category/{id}?page={page}&pageSize={pageSize}&q={query}
      * @param {number} categoryId
      * @param {number} [page=1]
      * @param {number} [pageSize=DEFAULT_PAGE_SIZE]
      * @param {AbortSignal} [signal]
+     * @param {string} [query='']
      * @returns {Promise<JournalEntryDto[]>}
      */
-    async getJournalEntriesByCategory(categoryId, page = 1, pageSize = DEFAULT_PAGE_SIZE, signal) {
+    async getJournalEntriesByCategory(categoryId, page = 1, pageSize = DEFAULT_PAGE_SIZE, signal, query = '') {
         const safePage = clampPage(page);
         const safeSize = clampPageSize(pageSize);
+        const params = new URLSearchParams({
+            page: String(safePage),
+            pageSize: String(safeSize)
+        });
+        const trimmedQuery = typeof query === 'string' ? query.trim() : '';
+        if (trimmedQuery) {
+            params.set('q', trimmedQuery);
+        }
         const response = await fetch(
-            `${this.baseUrl}/journalentries/category/${encodeURIComponent(String(categoryId))}?page=${safePage}&pageSize=${safeSize}`,
+            `${this.baseUrl}/journalentries/category/${encodeURIComponent(String(categoryId))}?${params.toString()}`,
             { signal }
         );
         if (!response.ok) {

@@ -237,6 +237,14 @@ interface JournalEntryDao {
     fun getEntriesWithCategoriesInDateRange(startDateMillis: Long, endDateMillis: Long): Flow<List<EntryWithCategories>>
 
     @Transaction
+    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NULL ORDER BY start_datetime DESC, id DESC")
+    suspend fun getAllEntriesWithCategoriesOrdered(): List<EntryWithCategories>
+
+    @Transaction
+    @Query("SELECT * FROM journal_entries WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC, id DESC")
+    suspend fun getAllDeletedEntriesOrdered(): List<EntryWithCategories>
+
+    @Transaction
     @Query("""
         SELECT * FROM journal_entries
         WHERE deletedAt IS NULL
@@ -253,6 +261,74 @@ interface JournalEntryDao {
     """)
     fun searchEntriesNormalized(normalizedEscapedQuery: String): Flow<List<EntryWithCategories>>
 
+    @Transaction
+    @Query("""
+        SELECT * FROM journal_entries
+        WHERE deletedAt IS NULL
+          AND LOWER(
+              REPLACE(
+                  REPLACE(
+                      REPLACE(
+                          REPLACE(content, 'Ä', 'ä'),
+                      'Ö', 'ö'),
+                  'Ü', 'ü'),
+              'ẞ', 'ß')
+          ) LIKE '%' || :normalizedEscapedQuery || '%' ESCAPE '\'
+        ORDER BY start_datetime DESC, id DESC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun searchPaginatedEntriesNormalized(
+        normalizedEscapedQuery: String,
+        limit: Int,
+        offset: Int
+    ): List<EntryWithCategories>
+
+    @Transaction
+    @Query("""
+        SELECT * FROM journal_entries
+        WHERE deletedAt IS NULL
+          AND id IN (SELECT entryId FROM journal_entry_category_cross_ref WHERE categoryId = :categoryId)
+          AND LOWER(
+              REPLACE(
+                  REPLACE(
+                      REPLACE(
+                          REPLACE(content, 'Ä', 'ä'),
+                      'Ö', 'ö'),
+                  'Ü', 'ü'),
+              'ẞ', 'ß')
+          ) LIKE '%' || :normalizedEscapedQuery || '%' ESCAPE '\'
+        ORDER BY start_datetime DESC, id DESC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun searchPaginatedEntriesForCategoryNormalized(
+        categoryId: Int,
+        normalizedEscapedQuery: String,
+        limit: Int,
+        offset: Int
+    ): List<EntryWithCategories>
+
+    @Transaction
+    @Query("""
+        SELECT * FROM journal_entries
+        WHERE deletedAt IS NOT NULL
+          AND LOWER(
+              REPLACE(
+                  REPLACE(
+                      REPLACE(
+                          REPLACE(content, 'Ä', 'ä'),
+                      'Ö', 'ö'),
+                  'Ü', 'ü'),
+              'ẞ', 'ß')
+          ) LIKE '%' || :normalizedEscapedQuery || '%' ESCAPE '\'
+        ORDER BY deletedAt DESC, id DESC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun searchPaginatedDeletedEntriesNormalized(
+        normalizedEscapedQuery: String,
+        limit: Int,
+        offset: Int
+    ): List<EntryWithCategories>
+
     fun searchEntries(query: String): Flow<List<EntryWithCategories>> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return flowOf(emptyList())
@@ -264,6 +340,61 @@ interface JournalEntryDao {
             }
         }
         return searchEntriesNormalized(escapedSqlQuery)
+    }
+
+    suspend fun searchPaginatedEntries(
+        query: String,
+        limit: Int,
+        offset: Int
+    ): List<EntryWithCategories> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return getPaginatedEntriesWithCategories(limit, offset)
+
+        val escapedSqlQuery = JournalConstants.normalizeSearchQueryForSql(trimmed)
+        if (escapedSqlQuery == null) {
+            return getAllEntriesWithCategoriesOrdered()
+                .filter { it.entry.content.contains(trimmed, ignoreCase = true) }
+                .drop(offset)
+                .take(limit)
+        }
+        return searchPaginatedEntriesNormalized(escapedSqlQuery, limit, offset)
+    }
+
+    suspend fun searchPaginatedEntriesForCategory(
+        categoryId: Int,
+        query: String,
+        limit: Int,
+        offset: Int
+    ): List<EntryWithCategories> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return getPaginatedEntriesForCategory(categoryId, limit, offset)
+
+        val escapedSqlQuery = JournalConstants.normalizeSearchQueryForSql(trimmed)
+        if (escapedSqlQuery == null) {
+            return getEntriesForCategory(categoryId)
+                .filter { it.entry.content.contains(trimmed, ignoreCase = true) }
+                .drop(offset)
+                .take(limit)
+        }
+        return searchPaginatedEntriesForCategoryNormalized(categoryId, escapedSqlQuery, limit, offset)
+    }
+
+    suspend fun searchPaginatedDeletedEntries(
+        query: String,
+        limit: Int,
+        offset: Int
+    ): List<EntryWithCategories> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return getPaginatedDeletedEntries(limit, offset)
+
+        val escapedSqlQuery = JournalConstants.normalizeSearchQueryForSql(trimmed)
+        if (escapedSqlQuery == null) {
+            return getAllDeletedEntriesOrdered()
+                .filter { it.entry.content.contains(trimmed, ignoreCase = true) }
+                .drop(offset)
+                .take(limit)
+        }
+        return searchPaginatedDeletedEntriesNormalized(escapedSqlQuery, limit, offset)
     }
 
     @Query("""

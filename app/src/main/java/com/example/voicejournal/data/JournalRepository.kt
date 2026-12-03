@@ -332,24 +332,42 @@ class JournalRepository internal constructor(
 
     fun searchEntries(query: String): Flow<List<EntryWithCategories>> = entryDao.searchEntries(query)
 
-    suspend fun getPaginatedEntries(limit: Int, offset: Int): List<EntryWithCategories> {
-        return entryDao.getPaginatedEntriesWithCategories(
-            limit = limit.coerceAtLeast(1),
-            offset = offset.coerceAtLeast(0)
-        )
+    suspend fun getPaginatedEntries(
+        limit: Int,
+        offset: Int,
+        query: String? = null
+    ): List<EntryWithCategories> {
+        val safeLimit = limit.coerceAtLeast(1)
+        val safeOffset = offset.coerceAtLeast(0)
+        val trimmedQuery = query?.trim().orEmpty()
+        return if (trimmedQuery.isEmpty()) {
+            entryDao.getPaginatedEntriesWithCategories(safeLimit, safeOffset)
+        } else {
+            entryDao.searchPaginatedEntries(trimmedQuery, safeLimit, safeOffset)
+        }
     }
 
     suspend fun getPaginatedEntriesForCategory(
         categoryId: Int,
         limit: Int,
-        offset: Int
+        offset: Int,
+        query: String? = null
     ): List<EntryWithCategories> {
         val safeLimit = limit.coerceAtLeast(1)
         val safeOffset = offset.coerceAtLeast(0)
+        val trimmedQuery = query?.trim().orEmpty()
         return if (categoryId == JournalConstants.CATEGORY_DELETED_ID) {
-            entryDao.getPaginatedDeletedEntries(safeLimit, safeOffset)
+            if (trimmedQuery.isEmpty()) {
+                entryDao.getPaginatedDeletedEntries(safeLimit, safeOffset)
+            } else {
+                entryDao.searchPaginatedDeletedEntries(trimmedQuery, safeLimit, safeOffset)
+            }
         } else {
-            entryDao.getPaginatedEntriesForCategory(categoryId, safeLimit, safeOffset)
+            if (trimmedQuery.isEmpty()) {
+                entryDao.getPaginatedEntriesForCategory(categoryId, safeLimit, safeOffset)
+            } else {
+                entryDao.searchPaginatedEntriesForCategory(categoryId, trimmedQuery, safeLimit, safeOffset)
+            }
         }
     }
 

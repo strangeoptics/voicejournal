@@ -177,6 +177,8 @@ export interface components {
         PageParam: number;
         /** @description Number of entries per page (clamped by server to 1..500) */
         PageSizeParam: number;
+        /** @description Optional case-insensitive substring search filter matched against entry content (blank values are ignored) */
+        SearchQueryParam: string;
     };
     requestBodies: never;
     headers: never;
@@ -211,6 +213,8 @@ export interface operations {
                 page?: components["parameters"]["PageParam"];
                 /** @description Number of entries per page (clamped by server to 1..500) */
                 pageSize?: components["parameters"]["PageSizeParam"];
+                /** @description Optional case-insensitive substring search filter matched against entry content (blank values are ignored) */
+                q?: components["parameters"]["SearchQueryParam"];
             };
             header?: never;
             path?: never;
@@ -278,6 +282,8 @@ export interface operations {
                 page?: components["parameters"]["PageParam"];
                 /** @description Number of entries per page (clamped by server to 1..500) */
                 pageSize?: components["parameters"]["PageSizeParam"];
+                /** @description Optional case-insensitive substring search filter matched against entry content (blank values are ignored) */
+                q?: components["parameters"]["SearchQueryParam"];
             };
             header?: never;
             path: {

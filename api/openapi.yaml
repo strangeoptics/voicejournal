@@ -37,6 +37,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/PageParam"
         - $ref: "#/components/parameters/PageSizeParam"
+        - $ref: "#/components/parameters/SearchQueryParam"
       responses:
         "200":
           description: Page of active journal entries ordered newest-first
@@ -93,6 +94,7 @@ paths:
             format: int32
         - $ref: "#/components/parameters/PageParam"
         - $ref: "#/components/parameters/PageSizeParam"
+        - $ref: "#/components/parameters/SearchQueryParam"
       responses:
         "200":
           description: Page of journal entries in the given category (or soft-deleted entries for id = -1)
@@ -254,6 +256,13 @@ components:
         minimum: 1
         maximum: 500
         default: 10
+    SearchQueryParam:
+      name: q
+      in: query
+      required: false
+      description: Optional case-insensitive substring search filter matched against entry content (blank values are ignored)
+      schema:
+        type: string
 
   schemas:
     CategoryDto:

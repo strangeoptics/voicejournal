@@ -14,14 +14,14 @@ Voice Journal is a modern, privacy-focused Android journal, task, and appointmen
 * **Create or Append:** Dictate brand-new entries or append spoken text directly to a currently selected entry.
 * **Quick Recording Shortcuts:** Long-press the **+** FAB for instant voice recording, expand the FAB menu to choose between manual text and voice input, or trigger dictation anytime from the optional **persistent quick-record notification**.
 
-### 📅 Interactive Calendar (Week & Month Views)
-* **Month & Week Views:** Seamlessly switch between a monthly overview and a horizontally swipeable week schedule with start/end time spans and automatic overlap layout.
-* **Day Entries Preview Overlay:** Inspect all entries of a day in an animated preview overlay and jump directly to the corresponding position in the main timeline.
+### 📅 Interactive Calendar (Day, 3-Day, Week & Month Views)
+* **Flexible Calendar Modes:** Seamlessly switch between Month, Week, 3-Day, and Day schedules with start/end time spans, multi-day splitting, and automatic overlap layout.
+* **Day Entries Preview Overlay:** Long-press a day to inspect all entries in an animated preview overlay and jump directly to the day view or entry editor.
 
 ### 📝 Rich Entry & Category Management
 * **Paged Timeline & Fast Scroller:** Entries are grouped by day using Paging 3 with a custom fast-scroll thumb and automatic scroll-to-entry navigation.
-* **Full-Text Search:** Quickly find entries across your entire journal via the dedicated search screen.
-* **Customizable Categories & Checklists:** Assign entries to multiple categories with custom colors, display order, voice aliases, optional date headers, and checkable To-Do items.
+* **Full-Text Search:** Quickly find entries across your entire journal via the dedicated search screen (with German umlaut normalization).
+* **Customizable Categories, Checklists & Shopping Lists:** Assign entries to multiple categories with custom colors, display order, voice aliases, optional date headers, checkable To-Do items, and double-tap line-deletion shopping-list mode.
 * **Travel-Aware Timezones:** Each entry stores its original IANA timezone (`zoneId`), preserving authentic local creation dates and times when traveling across timezones, with single and batch timezone editing.
 * **Recycle Bin & Undo:** Soft-deleted entries can be undone immediately or restored / permanently deleted later from the built-in recycle bin (*"Gelöscht"*).
 * **Google Photos Shortcut:** Long-press a date header or tap an entry's image indicator to jump straight to that day in Google Photos.
@@ -32,14 +32,15 @@ Voice Journal is a modern, privacy-focused Android journal, task, and appointmen
 * **Full JSON Backup & Restore:** Export your entire database (categories + entries) to JSON (V3 format) and transactionally import V1/V2/V3 JSON or legacy text backups.
 
 ### 📍 Optional Background GPS Tracking
-* **Periodic Route Logging:** Optionally log GPS track points in the background via `WorkManager` (configurable interval from 15 to 60 minutes) and survive device reboots.
+* **Hybrid Periodic Route Logging:** Optionally log GPS track points in the background (configurable interval from 5 to 60 minutes, surviving device reboots) using `WorkManager` for 15–60 minute intervals and a foreground location service for 5–14 minute intervals.
 * **Google Maps Route View:** Open your recorded daily path directly in Google Maps whenever GPS points exist for the selected date.
 
-### 🌐 Embedded Local Network API Server
-* **Ktor HTTP Server (`:8080`):** Optional foreground service exposing a RESTful JSON API (`GET`/`POST`/`PUT`/`DELETE` on `/categories` and `/journalentries`) on your local Wi-Fi network so desktop tools or local web clients can browse and edit entries.
+### 🌐 Embedded Local Network API Server & Web Client
+* **Ktor HTTP Server (`:8080`):** Optional foreground service exposing a RESTful JSON API (`GET`/`POST`/`PUT`/`DELETE` on `/categories`, `/journalentries`, `/journalentries/category/{id}`, and `/journalentries/{id}/restore`) with pagination (`page`/`pageSize`), server-side substring search (`?q=`), and an OpenAPI 3 contract in [`api/openapi.yaml`](api/openapi.yaml).
+* **Companion Web Client (`web/`, `:8081`):** Lightweight Node.js browser UI with infinite scroll, category & recycle-bin browsing, collapsible full-text search (toggle button, `Ctrl+K` / `/`, active search banner, and match highlighting), To-Do checkboxes, and entry creation/editing. See [`web/README.md`](web/README.md) for setup instructions.
 
 ### 🔒 Privacy & Security
-* **Local-First Storage:** All journal entries, categories, and GPS points are stored locally on-device in Room with a strict zero-data-loss migration chain (`v1` → `v18`).
+* **Local-First Storage:** All journal entries, categories, and GPS points are stored locally on-device in Room with a strict zero-data-loss migration chain (`v1` → `v19`).
 * **Encrypted API Key Storage:** Your optional Google Cloud API key is encrypted with a 256-bit `AES/GCM/NoPadding` Android Keystore key (`SecureApiKeyStore`) and excluded from cloud backups and device-to-device transfers.
 
 ## Tech Stack & Architecture

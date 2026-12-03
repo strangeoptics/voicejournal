@@ -36,11 +36,16 @@ import java.util.UUID
 
 internal interface WebServerDataSource {
     suspend fun getAllCategoriesList(): List<Category>
-    suspend fun getPaginatedEntries(limit: Int, offset: Int): List<EntryWithCategories>
+    suspend fun getPaginatedEntries(
+        limit: Int,
+        offset: Int,
+        query: String? = null
+    ): List<EntryWithCategories>
     suspend fun getPaginatedEntriesForCategory(
         categoryId: Int,
         limit: Int,
-        offset: Int
+        offset: Int,
+        query: String? = null
     ): List<EntryWithCategories>
     suspend fun getEntryById(id: UUID): EntryWithCategories?
     suspend fun getEntryByIdIncludingDeleted(id: UUID): EntryWithCategories?
@@ -58,15 +63,20 @@ private class RepositoryWebServerDataSource(
     override suspend fun getAllCategoriesList(): List<Category> =
         repository.getAllCategoriesList()
 
-    override suspend fun getPaginatedEntries(limit: Int, offset: Int): List<EntryWithCategories> =
-        repository.getPaginatedEntries(limit, offset)
+    override suspend fun getPaginatedEntries(
+        limit: Int,
+        offset: Int,
+        query: String?
+    ): List<EntryWithCategories> =
+        repository.getPaginatedEntries(limit, offset, query)
 
     override suspend fun getPaginatedEntriesForCategory(
         categoryId: Int,
         limit: Int,
-        offset: Int
+        offset: Int,
+        query: String?
     ): List<EntryWithCategories> =
-        repository.getPaginatedEntriesForCategory(categoryId, limit, offset)
+        repository.getPaginatedEntriesForCategory(categoryId, limit, offset, query)
 
     override suspend fun getEntryById(id: UUID): EntryWithCategories? =
         repository.getEntryById(id)
@@ -153,8 +163,9 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             val pageSize = (call.request.queryParameters["pageSize"]?.toIntOrNull()
                 ?: WebServer.DEFAULT_PAGE_SIZE).coerceIn(1, WebServer.MAX_PAGE_SIZE)
             val offset = computeSafeOffset(page, pageSize)
+            val query = call.request.queryParameters["q"]?.trim()?.takeIf { it.isNotEmpty() }
 
-            val entries = dataSource.getPaginatedEntries(pageSize, offset)
+            val entries = dataSource.getPaginatedEntries(pageSize, offset, query)
             call.respond(entries.map { it.toDto() })
         }
         get("/journalentries/category/{id}") {
@@ -168,8 +179,9 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             val pageSize = (call.request.queryParameters["pageSize"]?.toIntOrNull()
                 ?: WebServer.DEFAULT_PAGE_SIZE).coerceIn(1, WebServer.MAX_PAGE_SIZE)
             val offset = computeSafeOffset(page, pageSize)
+            val query = call.request.queryParameters["q"]?.trim()?.takeIf { it.isNotEmpty() }
 
-            val entries = dataSource.getPaginatedEntriesForCategory(id, pageSize, offset)
+            val entries = dataSource.getPaginatedEntriesForCategory(id, pageSize, offset, query)
             call.respond(entries.map { it.toDto() })
         }
         get("/journalentries/{id}") {

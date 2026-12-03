@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -135,6 +136,77 @@ class WebServerContractTest {
 
         val invalidCategoryResponse = client.get("/journalentries/category/not-a-number")
         assertEquals(HttpStatusCode.BadRequest, invalidCategoryResponse.status)
+    }
+
+    @Test
+    fun getJournalEntries_supportsOptionalSearchQueryInAllCategoriesAndRecycleBin() = testApplication {
+        val yamlLines = resolveOpenApiFile().readLines()
+        val searchParamBlock = extractIndentedBlock(yamlLines, "    SearchQueryParam:")
+        assertTrue(
+            "SearchQueryParam in api/openapi.yaml must declare query parameter name 'q'",
+            searchParamBlock.any { it.trim() == "name: q" }
+        )
+
+        val fakeDataSource = FakeWebServerDataSource().apply {
+            insert(
+                entry = JournalEntry(
+                    id = UUID.fromString("22222222-2222-2222-2222-222222222222"),
+                    content = "Äpfel und Brötchen kaufen",
+                    start_datetime = 1720001000000L,
+                    stop_datetime = null,
+                    hasImage = false,
+                    checked = false,
+                    zoneId = "Europe/Berlin"
+                ),
+                categories = listOf(getCategoriesByIds(listOf(2)).first())
+            )
+            insert(
+                entry = JournalEntry(
+                    id = UUID.fromString("33333333-3333-3333-3333-333333333333"),
+                    content = "Gelöschte Urlaubsnotiz",
+                    start_datetime = 1720002000000L,
+                    stop_datetime = null,
+                    hasImage = false,
+                    checked = false,
+                    zoneId = "Europe/Berlin",
+                    deletedAt = 1720003000000L
+                ),
+                categories = listOf(getCategoriesByIds(listOf(1)).first())
+            )
+        }
+
+        application {
+            configureWebServerApi(fakeDataSource)
+        }
+
+        // Blank q is treated as unfiltered (null)
+        val blankQueryResponse = client.get("/journalentries?q=%20%20&page=1&pageSize=10")
+        assertEquals(HttpStatusCode.OK, blankQueryResponse.status)
+        assertNull(fakeDataSource.lastQuery)
+        assertEquals(2, json.parseToJsonElement(blankQueryResponse.bodyAsText()).jsonArray.size)
+
+        // All active entries search (trimmed & case-insensitive)
+        val allSearchResponse = client.get("/journalentries?q=%20äpfel%20&page=1&pageSize=10")
+        assertEquals(HttpStatusCode.OK, allSearchResponse.status)
+        assertEquals("äpfel", fakeDataSource.lastQuery)
+        val allMatches = json.parseToJsonElement(allSearchResponse.bodyAsText()).jsonArray
+        assertEquals(1, allMatches.size)
+
+        // Category-scoped search
+        val catMismatch = client.get("/journalentries/category/1?q=äpfel&page=1&pageSize=10")
+        assertEquals(HttpStatusCode.OK, catMismatch.status)
+        assertEquals(0, json.parseToJsonElement(catMismatch.bodyAsText()).jsonArray.size)
+
+        val catMatch = client.get("/journalentries/category/2?q=brötchen&page=1&pageSize=10")
+        assertEquals(HttpStatusCode.OK, catMatch.status)
+        assertEquals("brötchen", fakeDataSource.lastQuery)
+        assertEquals(1, json.parseToJsonElement(catMatch.bodyAsText()).jsonArray.size)
+
+        // Recycle-bin search (id = -1)
+        val recycleMatch = client.get("/journalentries/category/-1?q=urlaub&page=1&pageSize=10")
+        assertEquals(HttpStatusCode.OK, recycleMatch.status)
+        assertEquals("urlaub", fakeDataSource.lastQuery)
+        assertEquals(1, json.parseToJsonElement(recycleMatch.bodyAsText()).jsonArray.size)
     }
 
     @Test
@@ -451,15 +523,22 @@ class WebServerContractTest {
         var lastLimit: Int = -1
         var lastOffset: Int = -1
         var lastCategoryId: Int? = null
+        var lastQuery: String? = null
         var lastNotifiedEntryId: UUID? = null
 
         override suspend fun getAllCategoriesList(): List<Category> = categories
 
-        override suspend fun getPaginatedEntries(limit: Int, offset: Int): List<EntryWithCategories> {
+        override suspend fun getPaginatedEntries(
+            limit: Int,
+            offset: Int,
+            query: String?
+        ): List<EntryWithCategories> {
             lastLimit = limit
             lastOffset = offset
+            lastQuery = query
             return entries.values
                 .filter { it.entry.deletedAt == null }
+                .filter { query == null || it.entry.content.contains(query, ignoreCase = true) }
                 .sortedByDescending { it.entry.start_datetime }
                 .drop(offset)
                 .take(limit)
@@ -468,20 +547,24 @@ class WebServerContractTest {
         override suspend fun getPaginatedEntriesForCategory(
             categoryId: Int,
             limit: Int,
-            offset: Int
+            offset: Int,
+            query: String?
         ): List<EntryWithCategories> {
             lastCategoryId = categoryId
             lastLimit = limit
             lastOffset = offset
+            lastQuery = query
             if (categoryId == -1) {
                 return entries.values
                     .filter { it.entry.deletedAt != null }
+                    .filter { query == null || it.entry.content.contains(query, ignoreCase = true) }
                     .sortedByDescending { it.entry.deletedAt }
                     .drop(offset)
                     .take(limit)
             }
             return entries.values
                 .filter { it.entry.deletedAt == null && it.categories.any { c -> c.id == categoryId } }
+                .filter { query == null || it.entry.content.contains(query, ignoreCase = true) }
                 .sortedByDescending { it.entry.start_datetime }
                 .drop(offset)
                 .take(limit)

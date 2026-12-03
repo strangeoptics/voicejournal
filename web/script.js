@@ -218,13 +218,75 @@ function parseEntryMarkupLine(rawLine) {
 }
 
 /**
+ * Builds a global case-insensitive RegExp for a search query, handling German `ß`/`ẞ`
+ * equivalence and escaping regex metacharacters.
+ * @param {string} query
+ * @returns {RegExp | null}
+ */
+function buildSearchHighlightRegex(query) {
+    const trimmed = query.trim();
+    if (!trimmed) return null;
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = escaped.replace(/[ßẞ]/g, '[ßẞ]');
+    return new RegExp(pattern, 'gi');
+}
+
+/**
+ * Checks whether entry content matches a search query using case-insensitive substring rules.
+ * @param {string} content
+ * @param {string} query
+ * @returns {boolean}
+ */
+function matchesSearchQuery(content, query) {
+    const regex = buildSearchHighlightRegex(query);
+    return regex ? regex.test(content) : true;
+}
+
+/**
+ * Appends text into `parent`, wrapping search matches in `<mark class="search-highlight">`
+ * using DOM text nodes only (XSS-safe).
+ * @param {HTMLElement} parent
+ * @param {string} text
+ * @param {RegExp | null} highlightRegex
+ */
+function appendHighlightedText(parent, text, highlightRegex) {
+    if (!highlightRegex) {
+        parent.textContent = text;
+        return;
+    }
+    highlightRegex.lastIndex = 0;
+    let lastIndex = 0;
+    /** @type {RegExpExecArray | null} */
+    let match;
+    while ((match = highlightRegex.exec(text)) !== null) {
+        if (match[0].length === 0) {
+            highlightRegex.lastIndex++;
+            continue;
+        }
+        if (match.index > lastIndex) {
+            parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+        }
+        const mark = document.createElement('mark');
+        mark.classList.add('search-highlight');
+        mark.textContent = match[0];
+        parent.appendChild(mark);
+        lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+}
+
+/**
  * Renders entry content into a container element, converting `# ` / `## ` headings
  * and `+ ` / `- ` / `* ` lists into semantic elements while keeping all text safely escaped via textContent.
  * @param {HTMLElement} container
  * @param {string} rawContent
+ * @param {string} [searchQuery='']
  */
-function renderEntryContent(container, rawContent) {
+function renderEntryContent(container, rawContent, searchQuery = '') {
     container.textContent = '';
+    const highlightRegex = buildSearchHighlightRegex(searchQuery);
     const lines = rawContent.split('\n');
     /** @type {string[]} */
     let bodyBuffer = [];
@@ -238,7 +300,7 @@ function renderEntryContent(container, rawContent) {
         const text = bodyBuffer.join('\n');
         const p = document.createElement('div');
         p.classList.add('entry-paragraph');
-        p.textContent = text;
+        appendHighlightedText(p, text, highlightRegex);
         container.appendChild(p);
         lastBodyEndedWithBlankLine = text.length === 0 || text.endsWith('\n');
         hasRenderedBlock = true;
@@ -252,7 +314,7 @@ function renderEntryContent(container, rawContent) {
         for (const item of bulletBuffer) {
             const li = document.createElement('li');
             li.classList.add('entry-list-item', `entry-list-indent-${item.indentLevel}`);
-            li.textContent = item.text;
+            appendHighlightedText(li, item.text, highlightRegex);
             ul.appendChild(li);
         }
         container.appendChild(ul);
@@ -274,7 +336,7 @@ function renderEntryContent(container, rawContent) {
             if (hasRenderedBlock && !lastBodyEndedWithBlankLine) {
                 headingEl.classList.add('entry-heading-spaced');
             }
-            headingEl.textContent = parsed.text;
+            appendHighlightedText(headingEl, parsed.text, highlightRegex);
             container.appendChild(headingEl);
             hasRenderedBlock = true;
             lastBodyEndedWithBlankLine = false;
@@ -312,6 +374,14 @@ function initVoiceJournalApp() {
     const settingsToggle = requireElementById('settings-toggle');
     /** @type {HTMLDivElement} */
     const settingsPanel = requireElementById('settings-panel');
+    /** @type {HTMLButtonElement} */
+    const searchToggle = requireElementById('search-toggle');
+    /** @type {HTMLDivElement} */
+    const searchPanel = requireElementById('search-panel');
+    /** @type {HTMLInputElement} */
+    const searchInput = requireElementById('search-input');
+    /** @type {HTMLButtonElement} */
+    const searchClearButton = requireElementById('search-clear');
     /** @type {HTMLInputElement} */
     const pageSizeInput = requireElementById('page-size');
 
@@ -327,6 +397,7 @@ function initVoiceJournalApp() {
     pageSizeInput.value = String(pageSize);
 
     const CATEGORY_ALL_FILTER = 'all';
+    const SEARCH_DEBOUNCE_MS = 280;
 
     /** @typedef {number | 'all' | null} CategoryFilter */
 
@@ -344,6 +415,9 @@ function initVoiceJournalApp() {
 
     /** @type {CategoryFilter} */
     let currentCategoryFilter = null;
+    let currentSearchQuery = '';
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let searchDebounceTimer = null;
     /** @type {string | null} */
     let lastRenderedDate = null;
     let isLoading = false;
@@ -537,15 +611,104 @@ function initVoiceJournalApp() {
             if (!existingEmpty) {
                 const emptyMessage = document.createElement('p');
                 emptyMessage.classList.add('empty-state-message');
-                emptyMessage.textContent = isRecycleBinCategory(currentCategoryFilter)
-                    ? 'Der Papierkorb ist leer.'
-                    : currentCategoryFilter === CATEGORY_ALL_FILTER
-                        ? 'Keine Einträge gefunden.'
-                        : 'Keine Einträge für diese Kategorie gefunden.';
+                emptyMessage.textContent = currentSearchQuery
+                    ? `Keine Treffer für „${currentSearchQuery}“ gefunden.`
+                    : isRecycleBinCategory(currentCategoryFilter)
+                        ? 'Der Papierkorb ist leer.'
+                        : currentCategoryFilter === CATEGORY_ALL_FILTER
+                            ? 'Keine Einträge gefunden.'
+                            : 'Keine Einträge für diese Kategorie gefunden.';
                 journalEntriesContainer.insertBefore(emptyMessage, scrollSentinel);
             }
         } else if (hasMore && currentCategoryFilter !== null) {
             scheduleLoadMoreIfSentinelVisible();
+        }
+    }
+
+    /**
+     * Updates search clear button visibility and active-search indicator on the search toggle.
+     */
+    function updateSearchControlsUi() {
+        searchClearButton.hidden = searchInput.value.length === 0;
+        searchToggle.classList.toggle('has-active-search', currentSearchQuery.length > 0);
+    }
+
+    /**
+     * @param {boolean} open
+     */
+    function setSearchPanelOpen(open) {
+        searchPanel.classList.toggle('open', open);
+        searchToggle.setAttribute('aria-expanded', String(open));
+        if (open) {
+            settingsPanel.classList.remove('open');
+            settingsToggle.setAttribute('aria-expanded', 'false');
+            searchInput.focus();
+            searchInput.select();
+        }
+    }
+
+    /**
+     * @param {boolean} open
+     */
+    function setSettingsPanelOpen(open) {
+        settingsPanel.classList.toggle('open', open);
+        settingsToggle.setAttribute('aria-expanded', String(open));
+        if (open) {
+            searchPanel.classList.remove('open');
+            searchToggle.setAttribute('aria-expanded', 'false');
+        }
+    }
+
+    /**
+     * @param {CategoryFilter} filter
+     * @returns {string}
+     */
+    function getFilterDisplayName(filter) {
+        if (filter === CATEGORY_ALL_FILTER || filter === null) {
+            return 'Alle Einträge';
+        }
+        const category = allCategories.find(c => c.id === filter);
+        return category ? category.category : 'Kategorie';
+    }
+
+    /**
+     * Applies a search query against the backend, auto-selecting "Alle Einträge" if no category is selected yet.
+     * @param {string} rawQuery
+     */
+    function applySearchQuery(rawQuery) {
+        if (searchDebounceTimer !== null) {
+            clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = null;
+        }
+        const nextQuery = rawQuery.trim();
+        if (nextQuery === currentSearchQuery && (nextQuery === '' || currentCategoryFilter !== null)) {
+            updateSearchControlsUi();
+            return;
+        }
+        currentSearchQuery = nextQuery;
+        updateSearchControlsUi();
+
+        if (currentSearchQuery.length > 0 && currentCategoryFilter === null) {
+            categorySelect.value = CATEGORY_ALL_FILTER;
+            fetchJournalEntries(CATEGORY_ALL_FILTER, false);
+        } else if (currentCategoryFilter !== null) {
+            fetchJournalEntries(currentCategoryFilter, false);
+        }
+    }
+
+    /**
+     * Clears the active search query and reloads the current category view if selected.
+     * @param {{ focusInput?: boolean }} [options]
+     */
+    function clearSearch({ focusInput = false } = {}) {
+        if (searchDebounceTimer !== null) {
+            clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = null;
+        }
+        searchInput.value = '';
+        applySearchQuery('');
+        if (focusInput) {
+            searchInput.focus();
         }
     }
 
@@ -602,6 +765,10 @@ function initVoiceJournalApp() {
                 option.textContent = category.category;
                 categorySelect.appendChild(option);
             });
+
+        if (currentCategoryFilter !== null) {
+            categorySelect.value = String(currentCategoryFilter);
+        }
     }
 
     /**
@@ -632,6 +799,7 @@ function initVoiceJournalApp() {
 
         const isAllEntries = filter === CATEGORY_ALL_FILTER;
         const isRecycleBin = isRecycleBinCategory(filter);
+        const activeSearchQuery = currentSearchQuery;
 
         if (!append) {
             currentPage = 1;
@@ -645,8 +813,43 @@ function initVoiceJournalApp() {
                 banner.textContent = 'Papierkorb (schreibgeschützt) – Gelöschte Einträge können hier wiederhergestellt werden.';
                 journalEntriesContainer.appendChild(banner);
             }
+            if (activeSearchQuery.length > 0) {
+                const searchBanner = document.createElement('div');
+                searchBanner.classList.add('search-banner');
+
+                const bannerText = document.createElement('span');
+                bannerText.textContent = `Suche nach „${activeSearchQuery}“ in ${getFilterDisplayName(filter)}`;
+                searchBanner.appendChild(bannerText);
+
+                const bannerActions = document.createElement('div');
+                bannerActions.classList.add('search-banner-actions');
+
+                if (typeof filter === 'number') {
+                    const searchAllButton = document.createElement('button');
+                    searchAllButton.type = 'button';
+                    searchAllButton.classList.add('search-banner-button');
+                    searchAllButton.textContent = 'In allen Einträgen suchen';
+                    searchAllButton.addEventListener('click', () => {
+                        categorySelect.value = CATEGORY_ALL_FILTER;
+                        fetchJournalEntries(CATEGORY_ALL_FILTER, false);
+                    });
+                    bannerActions.appendChild(searchAllButton);
+                }
+
+                const resetSearchButton = document.createElement('button');
+                resetSearchButton.type = 'button';
+                resetSearchButton.classList.add('search-banner-button');
+                resetSearchButton.textContent = 'Zurücksetzen';
+                resetSearchButton.addEventListener('click', () => clearSearch());
+                bannerActions.appendChild(resetSearchButton);
+
+                searchBanner.appendChild(bannerActions);
+                journalEntriesContainer.appendChild(searchBanner);
+            }
             journalEntriesContainer.appendChild(scrollSentinel);
-            scrollSentinel.textContent = 'Lade Einträge...';
+            scrollSentinel.textContent = activeSearchQuery.length > 0
+                ? 'Suche Einträge...'
+                : 'Lade Einträge...';
         } else {
             scrollSentinel.textContent = 'Lade mehr...';
         }
@@ -668,18 +871,26 @@ function initVoiceJournalApp() {
                 ? await apiClient.getJournalEntries(
                     currentPage,
                     effectivePageSize,
-                    controller.signal
+                    controller.signal,
+                    activeSearchQuery
                 )
                 : await apiClient.getJournalEntriesByCategory(
                     filter,
                     currentPage,
                     effectivePageSize,
-                    controller.signal
+                    controller.signal,
+                    activeSearchQuery
                 );
 
             if (requestSeq !== entriesRequestSeq) return;
 
-            displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin, isAllEntries });
+            displayJournalEntries(entries, {
+                append,
+                showDateHeaders,
+                isRecycleBin,
+                isAllEntries,
+                searchQuery: activeSearchQuery
+            });
 
             // Check if we reached the end using the same clamped limit as the server (1..500)
             if (entries.length < effectivePageSize) {
@@ -719,17 +930,19 @@ function initVoiceJournalApp() {
     /**
      * Journal-Einträge als Chat-Liste anzeigen (behält deterministische Server-Sortierung bei)
      * @param {JournalEntryDto[]} entries
-     * @param {{ append: boolean, showDateHeaders: boolean, isRecycleBin: boolean, isAllEntries: boolean }} options
+     * @param {{ append: boolean, showDateHeaders: boolean, isRecycleBin: boolean, isAllEntries: boolean, searchQuery: string }} options
      */
-    function displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin, isAllEntries }) {
+    function displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin, isAllEntries, searchQuery }) {
         if (entries.length === 0 && !append) {
             const emptyMessage = document.createElement('p');
             emptyMessage.classList.add('empty-state-message');
-            emptyMessage.textContent = isRecycleBin
-                ? 'Der Papierkorb ist leer.'
-                : isAllEntries
-                    ? 'Keine Einträge gefunden.'
-                    : 'Keine Einträge für diese Kategorie gefunden.';
+            emptyMessage.textContent = searchQuery
+                ? `Keine Treffer für „${searchQuery}“ gefunden.`
+                : isRecycleBin
+                    ? 'Der Papierkorb ist leer.'
+                    : isAllEntries
+                        ? 'Keine Einträge gefunden.'
+                        : 'Keine Einträge für diese Kategorie gefunden.';
             journalEntriesContainer.appendChild(emptyMessage);
             return;
         }
@@ -837,7 +1050,7 @@ function initVoiceJournalApp() {
 
             const content = document.createElement('div');
             content.classList.add('entry-content');
-            renderEntryContent(content, entry.content);
+            renderEntryContent(content, entry.content, searchQuery);
 
             if (isCheckable) {
                 // Wrapper für Checkbox und Content
@@ -936,9 +1149,65 @@ function initVoiceJournalApp() {
     // Event Listener für Neuer Eintrag Button
     newEntryButton.addEventListener('click', () => openEditModal(null));
 
+    // Event Listener für Search Toggle & Suchfeld
+    searchToggle.addEventListener('click', () => {
+        setSearchPanelOpen(!searchPanel.classList.contains('open'));
+    });
+
+    searchInput.addEventListener('input', () => {
+        updateSearchControlsUi();
+        if (searchDebounceTimer !== null) {
+            clearTimeout(searchDebounceTimer);
+        }
+        searchDebounceTimer = setTimeout(() => {
+            applySearchQuery(searchInput.value);
+        }, SEARCH_DEBOUNCE_MS);
+    });
+
+    searchInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            applySearchQuery(searchInput.value);
+        } else if (event.key === 'Escape') {
+            event.preventDefault();
+            if (searchInput.value.length > 0 || currentSearchQuery.length > 0) {
+                clearSearch({ focusInput: true });
+            } else {
+                setSearchPanelOpen(false);
+                searchToggle.focus();
+            }
+        }
+    });
+
+    searchClearButton.addEventListener('click', () => {
+        clearSearch({ focusInput: true });
+    });
+
+    // Tastenkürzel: Strg+K / Cmd+K oder '/' öffnet die Suche
+    document.addEventListener('keydown', (event) => {
+        if (modal.style.display === 'block') return;
+        const isCmdOrCtrlK = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
+        if (isCmdOrCtrlK) {
+            event.preventDefault();
+            setSearchPanelOpen(true);
+            return;
+        }
+        if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            const active = document.activeElement;
+            const isEditableTarget = active instanceof HTMLInputElement
+                || active instanceof HTMLTextAreaElement
+                || active instanceof HTMLSelectElement
+                || (active instanceof HTMLElement && active.isContentEditable);
+            if (!isEditableTarget) {
+                event.preventDefault();
+                setSearchPanelOpen(true);
+            }
+        }
+    });
+
     // Event Listener für Settings Toggle
     settingsToggle.addEventListener('click', () => {
-        settingsPanel.classList.toggle('open');
+        setSettingsPanelOpen(!settingsPanel.classList.contains('open'));
     });
 
     // Event Listener für API Host Änderung
@@ -956,6 +1225,13 @@ function initVoiceJournalApp() {
             localStorage.setItem('voicejournal_page_size', String(pageSize));
 
             // Laufende Requests abbrechen, UI zurücksetzen und neu laden
+            if (searchDebounceTimer !== null) {
+                clearTimeout(searchDebounceTimer);
+                searchDebounceTimer = null;
+            }
+            searchInput.value = '';
+            currentSearchQuery = '';
+            updateSearchControlsUi();
             cancelActiveEntriesRequest();
             journalEntriesContainer.innerHTML = '';
             journalEntriesContainer.appendChild(scrollSentinel);
@@ -1170,9 +1446,12 @@ function initVoiceJournalApp() {
                     updatedEntry
                 );
 
-                const stillInCurrentView = currentCategoryFilter === null
+                const matchesActiveSearch = !currentSearchQuery
+                    || matchesSearchQuery(savedEntry.content, currentSearchQuery);
+                const stillInCurrentView = (currentCategoryFilter === null
                     || currentCategoryFilter === CATEGORY_ALL_FILTER
-                    || savedEntry.categoryIds.includes(currentCategoryFilter);
+                    || savedEntry.categoryIds.includes(currentCategoryFilter))
+                    && matchesActiveSearch;
                 const startDateChanged = savedEntry.start_datetime !== previousStartDatetime;
                 const checkableChanged = isEntryCheckable(previousCategoryIds)
                     !== isEntryCheckable(savedEntry.categoryIds);
@@ -1180,7 +1459,7 @@ function initVoiceJournalApp() {
                 const entryElement = document.querySelector(`.journal-entry[data-id="${currentEditingEntry.id}"]`);
 
                 if (!stillInCurrentView) {
-                    // Eintrag gehört nicht mehr zur angezeigten Kategorie -> aus Liste entfernen
+                    // Eintrag gehört nicht mehr zur angezeigten Kategorie oder Suche -> aus Liste entfernen
                     if (entryElement) {
                         entryElement.remove();
                         cleanupAfterEntryRemoval();
@@ -1197,7 +1476,7 @@ function initVoiceJournalApp() {
                     const timestampElement = entryElement.querySelector('.timestamp');
 
                     if (contentElement instanceof HTMLElement) {
-                        renderEntryContent(contentElement, savedEntry.content);
+                        renderEntryContent(contentElement, savedEntry.content, currentSearchQuery);
                     }
                     if (timestampElement) {
                         timestampElement.textContent = formatTimeRange(
@@ -1244,6 +1523,17 @@ function initVoiceJournalApp() {
                 };
 
                 const createdEntry = await apiClient.createJournalEntry(newEntryPayload);
+
+                // Wenn ein aktiver Suchfilter den neu erstellten Eintrag ausblenden würde, Suche zurücksetzen
+                if (currentSearchQuery && !matchesSearchQuery(createdEntry.content, currentSearchQuery)) {
+                    if (searchDebounceTimer !== null) {
+                        clearTimeout(searchDebounceTimer);
+                        searchDebounceTimer = null;
+                    }
+                    searchInput.value = '';
+                    currentSearchQuery = '';
+                    updateSearchControlsUi();
+                }
 
                 // Passende Ansicht anzeigen ("Alle Einträge" behalten; sonst ggf. zur Kategorie des Eintrags wechseln)
                 const currentSelectedFilter = parseCategoryFilterValue(categorySelect.value);

@@ -14,7 +14,23 @@
     <h1>Journal</h1>
 
     <div class="container" style="position: relative;">
-        <button id="settings-toggle" class="settings-toggle" title="Einstellungen">⚙️</button>
+        <div class="header-actions">
+            <button id="search-toggle" class="search-toggle" type="button" title="Suchen (Strg+K)" aria-label="Suche ein- oder ausblenden" aria-expanded="false" aria-controls="search-panel">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+                </svg>
+            </button>
+            <button id="settings-toggle" class="settings-toggle" type="button" title="Einstellungen" aria-label="Einstellungen ein- oder ausblenden" aria-expanded="false" aria-controls="settings-panel">⚙️</button>
+        </div>
+
+        <div id="search-panel" class="search-panel">
+            <div class="search-input-wrapper">
+                <input type="search" id="search-input" placeholder="Einträge durchsuchen..." autocomplete="off" aria-label="Einträge durchsuchen">
+                <button id="search-clear" class="search-clear-button" type="button" title="Suche leeren" aria-label="Suche leeren" hidden>&times;</button>
+            </div>
+        </div>
+
         <div id="settings-panel" class="settings-panel">
             <label for="page-size">Page Size:</label>
             <input type="number" id="page-size" value="10" min="1" max="500" style="width: 55px;">

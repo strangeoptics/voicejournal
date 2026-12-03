@@ -220,3 +220,66 @@ h1 {
     opacity: 0.6;
     cursor: not-allowed;
 }
+
+.search-banner {
+    background-color: #eef5ff;
+    color: #1d4e89;
+    border: 1px solid #c5dcf8;
+    border-radius: 6px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+    font-size: 0.9em;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.search-banner-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.search-banner-button {
+    padding: 4px 10px;
+    font-size: 0.85em;
+    border: 1px solid #90b8e8;
+    border-radius: 4px;
+    background-color: #fff;
+    color: #1d4e89;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.search-banner-button:hover {
+    background-color: #dcebff;
+}
+
+.search-highlight {
+    background-color: #fff3a1;
+    color: inherit;
+    padding: 0 2px;
+    border-radius: 3px;
+}
+
+@media (max-width: 600px) {
+    .controls {
+        margin-top: 28px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+    }
+
+    #category-select {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .primary-button {
+        margin-left: 0;
+    }
+}

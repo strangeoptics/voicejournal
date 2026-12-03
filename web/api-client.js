@@ -182,7 +182,7 @@ class VoiceJournalApiClient {
      * PUT /journalentries/{id}
      * @param {string} id Entry UUID
      * @param {JournalEntryDto} payload
-     * @returns {Promise<void>}
+     * @returns {Promise<JournalEntryDto>}
      */
     async updateJournalEntry(id, payload) {
         const response = await fetch(
@@ -198,6 +198,7 @@ class VoiceJournalApiClient {
         if (!response.ok) {
             throw await createHttpError(response);
         }
+        return /** @type {Promise<JournalEntryDto>} */ (response.json());
     }
 
     /**

@@ -192,6 +192,14 @@ class WebServerContractTest {
         }
         assertEquals(HttpStatusCode.OK, putResponse.status)
 
+        val putJson = json.parseToJsonElement(putResponse.bodyAsText()).jsonObject
+        assertEquals(expectedKeys, putJson.keys)
+        val putDto = json.decodeFromString(JournalEntryDto.serializer(), putResponse.bodyAsText())
+        assertEquals(createdDto.id, putDto.id)
+        assertEquals("Aktualisierte Reisenotiz", putDto.content)
+        assertTrue(putDto.checked)
+        assertEquals("America/New_York", putDto.zoneId)
+
         val updatedEntry = fakeDataSource.getEntryById(createdDto.id)
         assertNotNull(updatedEntry)
         assertEquals("Aktualisierte Reisenotiz", updatedEntry!!.entry.content)

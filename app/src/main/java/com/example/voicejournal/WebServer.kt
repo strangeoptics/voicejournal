@@ -261,7 +261,7 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             }
 
             val resolvedZoneId = if (journalEntryDto.zoneId != null) {
-                TimeZoneUtils.sanitizeZoneId(journalEntryDto.zoneId)
+                TimeZoneUtils.sanitizeZoneId(journalEntryDto.zoneId) ?: existingEntry.entry.zoneId
             } else {
                 existingEntry.entry.zoneId
             }
@@ -277,7 +277,15 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             )
             val categories = dataSource.getCategoriesByIds(journalEntryDto.categoryIds)
             dataSource.update(entry, categories)
-            call.respond(HttpStatusCode.OK)
+            val updatedEntry = dataSource.getEntryById(id)
+            if (updatedEntry != null) {
+                call.respond(HttpStatusCode.OK, updatedEntry.toDto())
+            } else {
+                call.respond(
+                    HttpStatusCode.InternalServerError,
+                    "Could not retrieve the updated entry."
+                )
+            }
         }
         delete("/journalentries/{id}") {
             val id = call.parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }

@@ -148,6 +148,10 @@ paths:
       responses:
         "200":
           description: Entry updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JournalEntryDto"
         "400":
           description: Invalid or missing entry ID, invalid request payload, or stop_datetime earlier than start_datetime
           content:
@@ -156,6 +160,12 @@ paths:
                 type: string
         "404":
           description: Active entry not found (soft-deleted entries cannot be edited)
+          content:
+            text/plain:
+              schema:
+                type: string
+        "500":
+          description: Could not retrieve the updated entry
           content:
             text/plain:
               schema:

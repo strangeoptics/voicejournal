@@ -370,7 +370,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["JournalEntryDto"];
+                };
             };
             /** @description Invalid or missing entry ID, invalid request payload, or stop_datetime earlier than start_datetime */
             400: {
@@ -383,6 +385,15 @@ export interface operations {
             };
             /** @description Active entry not found (soft-deleted entries cannot be edited) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Could not retrieve the updated entry */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

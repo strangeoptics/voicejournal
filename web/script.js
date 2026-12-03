@@ -1,5 +1,5 @@
 // @ts-check
-// Uses VoiceJournalApiClient, ApiHttpError, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, CATEGORY_DELETED_ID, clampPageSize and OpenAPI DTO typedefs from api-client.js.
+// Uses VoiceJournalApiClient, ApiHttpError, DEFAULT_PAGE_SIZE, CATEGORY_DELETED_ID, clampPageSize and OpenAPI DTO typedefs from api-client.js.
 
 /**
  * @template {HTMLElement} T
@@ -326,8 +326,24 @@ function initVoiceJournalApp() {
     let pageSize = Number.isNaN(storedPageSize) ? DEFAULT_PAGE_SIZE : clampPageSize(storedPageSize);
     pageSizeInput.value = String(pageSize);
 
-    /** @type {number | null} */
-    let currentCategoryId = null;
+    const CATEGORY_ALL_FILTER = 'all';
+
+    /** @typedef {number | 'all' | null} CategoryFilter */
+
+    /**
+     * Parses the category `<select>` value into a typed `CategoryFilter`.
+     * @param {string} raw
+     * @returns {CategoryFilter}
+     */
+    function parseCategoryFilterValue(raw) {
+        if (!raw) return null;
+        if (raw === CATEGORY_ALL_FILTER) return CATEGORY_ALL_FILTER;
+        const parsed = parseInt(raw, 10);
+        return Number.isNaN(parsed) ? null : parsed;
+    }
+
+    /** @type {CategoryFilter} */
+    let currentCategoryFilter = null;
     /** @type {string | null} */
     let lastRenderedDate = null;
     let isLoading = false;
@@ -357,18 +373,18 @@ function initVoiceJournalApp() {
      * Triggers loading the next page if the sentinel is still visible after layout settles.
      */
     function scheduleLoadMoreIfSentinelVisible() {
-        const expectedCategoryId = currentCategoryId;
+        const expectedFilter = currentCategoryFilter;
         const expectedSeq = entriesRequestSeq;
         requestAnimationFrame(() => {
             if (
                 expectedSeq === entriesRequestSeq &&
-                expectedCategoryId !== null &&
-                expectedCategoryId === currentCategoryId &&
+                expectedFilter !== null &&
+                expectedFilter === currentCategoryFilter &&
                 !isLoading &&
                 hasMore &&
                 isSentinelVisibleInContainer()
             ) {
-                fetchJournalEntries(currentCategoryId, true);
+                fetchJournalEntries(currentCategoryFilter, true);
             }
         });
     }
@@ -387,8 +403,8 @@ function initVoiceJournalApp() {
 
     // Intersection Observer für Infinite Scroll
     const observer = new IntersectionObserver((entries) => {
-        if (entries[0].isIntersecting && !isLoading && hasMore && currentCategoryId !== null) {
-            fetchJournalEntries(currentCategoryId, true);
+        if (entries[0].isIntersecting && !isLoading && hasMore && currentCategoryFilter !== null) {
+            fetchJournalEntries(currentCategoryFilter, true);
         }
     }, {
         root: journalEntriesContainer,
@@ -436,11 +452,11 @@ function initVoiceJournalApp() {
     }
 
     /**
-     * @param {number | null} categoryId
+     * @param {CategoryFilter} filter
      * @returns {boolean}
      */
-    function isRecycleBinCategory(categoryId) {
-        return categoryId === CATEGORY_DELETED_ID;
+    function isRecycleBinCategory(filter) {
+        return filter === CATEGORY_DELETED_ID;
     }
 
     /**
@@ -474,7 +490,7 @@ function initVoiceJournalApp() {
         if (!categoryIds || categoryIds.length === 0) return;
 
         const otherCategories = categoryIds
-            .filter(id => id !== currentCategoryId && id !== CATEGORY_DELETED_ID)
+            .filter(id => id !== currentCategoryFilter && id !== CATEGORY_DELETED_ID)
             .map(id => {
                 const cat = allCategories.find(c => c.id === id);
                 return cat ? cat.category : '';
@@ -521,12 +537,14 @@ function initVoiceJournalApp() {
             if (!existingEmpty) {
                 const emptyMessage = document.createElement('p');
                 emptyMessage.classList.add('empty-state-message');
-                emptyMessage.textContent = isRecycleBinCategory(currentCategoryId)
+                emptyMessage.textContent = isRecycleBinCategory(currentCategoryFilter)
                     ? 'Der Papierkorb ist leer.'
-                    : 'Keine Einträge für diese Kategorie gefunden.';
+                    : currentCategoryFilter === CATEGORY_ALL_FILTER
+                        ? 'Keine Einträge gefunden.'
+                        : 'Keine Einträge für diese Kategorie gefunden.';
                 journalEntriesContainer.insertBefore(emptyMessage, scrollSentinel);
             }
-        } else if (hasMore && currentCategoryId !== null) {
+        } else if (hasMore && currentCategoryFilter !== null) {
             scheduleLoadMoreIfSentinelVisible();
         }
     }
@@ -571,6 +589,11 @@ function initVoiceJournalApp() {
      * @param {CategoryDto[]} categories
      */
     function populateCategoryDropdown(categories) {
+        const allOption = document.createElement('option');
+        allOption.value = CATEGORY_ALL_FILTER;
+        allOption.textContent = 'Alle Einträge';
+        categorySelect.appendChild(allOption);
+
         [...categories]
             .sort((a, b) => a.orderIndex - b.orderIndex)
             .forEach(category => {
@@ -582,22 +605,22 @@ function initVoiceJournalApp() {
     }
 
     /**
-     * Journal-Einträge für eine Kategorie laden
-     * @param {number | null} categoryId
+     * Journal-Einträge für eine Kategorie oder alle aktiven Einträge (`'all'`) laden
+     * @param {CategoryFilter} filter
      * @param {boolean} [append=false]
      */
-    async function fetchJournalEntries(categoryId, append = false) {
-        if (categoryId === null || Number.isNaN(categoryId)) {
+    async function fetchJournalEntries(filter, append = false) {
+        if (filter === null || (typeof filter === 'number' && Number.isNaN(filter))) {
             cancelActiveEntriesRequest();
             journalEntriesContainer.innerHTML = '';
             scrollSentinel.textContent = '';
-            currentCategoryId = null;
+            currentCategoryFilter = null;
             hasMore = false;
             return;
         }
 
         if (append) {
-            if (isLoading || !hasMore || categoryId !== currentCategoryId) return;
+            if (isLoading || !hasMore || filter !== currentCategoryFilter) return;
         } else {
             cancelActiveEntriesRequest();
         }
@@ -607,11 +630,12 @@ function initVoiceJournalApp() {
         activeEntriesAbortController = controller;
         isLoading = true;
 
-        const isRecycleBin = isRecycleBinCategory(categoryId);
+        const isAllEntries = filter === CATEGORY_ALL_FILTER;
+        const isRecycleBin = isRecycleBinCategory(filter);
 
         if (!append) {
             currentPage = 1;
-            currentCategoryId = categoryId;
+            currentCategoryFilter = filter;
             lastRenderedDate = null;
             hasMore = true;
             journalEntriesContainer.innerHTML = '';
@@ -630,25 +654,32 @@ function initVoiceJournalApp() {
         let shouldCheckSentinelAfterFinish = false;
 
         try {
-            const selectedCategory = allCategories.find(c => c.id === categoryId) || null;
-            const requestedSize = selectedCategory && selectedCategory.showAll
-                ? MAX_PAGE_SIZE
-                : pageSize;
-            const effectivePageSize = clampPageSize(requestedSize);
+            const selectedCategory = typeof filter === 'number'
+                ? (allCategories.find(c => c.id === filter) || null)
+                : null;
+            const effectivePageSize = clampPageSize(pageSize);
             const showDateHeaders = isRecycleBin
                 ? false
-                : (selectedCategory ? selectedCategory.showDate : true);
+                : isAllEntries
+                    ? true
+                    : (selectedCategory ? selectedCategory.showDate : true);
 
-            const entries = await apiClient.getJournalEntriesByCategory(
-                categoryId,
-                currentPage,
-                effectivePageSize,
-                controller.signal
-            );
+            const entries = isAllEntries
+                ? await apiClient.getJournalEntries(
+                    currentPage,
+                    effectivePageSize,
+                    controller.signal
+                )
+                : await apiClient.getJournalEntriesByCategory(
+                    filter,
+                    currentPage,
+                    effectivePageSize,
+                    controller.signal
+                );
 
             if (requestSeq !== entriesRequestSeq) return;
 
-            displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin });
+            displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin, isAllEntries });
 
             // Check if we reached the end using the same clamped limit as the server (1..500)
             if (entries.length < effectivePageSize) {
@@ -666,9 +697,9 @@ function initVoiceJournalApp() {
         } catch (error) {
             if (requestSeq !== entriesRequestSeq) return;
             if (error instanceof DOMException && error.name === 'AbortError') return;
-            console.error(`Fehler beim Laden der Journal-Einträge für Kategorie ${categoryId}:`, error);
+            console.error(`Fehler beim Laden der Journal-Einträge (${String(filter)}):`, error);
             if (!append) {
-                journalEntriesContainer.innerHTML = '<p>Fehler beim Laden der Einträge für die ausgewählte Kategorie.</p>';
+                journalEntriesContainer.innerHTML = '<p>Fehler beim Laden der Einträge.</p>';
             }
             scrollSentinel.textContent = 'Fehler beim Laden';
             journalEntriesContainer.appendChild(scrollSentinel);
@@ -688,15 +719,17 @@ function initVoiceJournalApp() {
     /**
      * Journal-Einträge als Chat-Liste anzeigen (behält deterministische Server-Sortierung bei)
      * @param {JournalEntryDto[]} entries
-     * @param {{ append: boolean, showDateHeaders: boolean, isRecycleBin: boolean }} options
+     * @param {{ append: boolean, showDateHeaders: boolean, isRecycleBin: boolean, isAllEntries: boolean }} options
      */
-    function displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin }) {
+    function displayJournalEntries(entries, { append, showDateHeaders, isRecycleBin, isAllEntries }) {
         if (entries.length === 0 && !append) {
             const emptyMessage = document.createElement('p');
             emptyMessage.classList.add('empty-state-message');
             emptyMessage.textContent = isRecycleBin
                 ? 'Der Papierkorb ist leer.'
-                : 'Keine Einträge für diese Kategorie gefunden.';
+                : isAllEntries
+                    ? 'Keine Einträge gefunden.'
+                    : 'Keine Einträge für diese Kategorie gefunden.';
             journalEntriesContainer.appendChild(emptyMessage);
             return;
         }
@@ -828,7 +861,8 @@ function initVoiceJournalApp() {
                     entry.checked = isChecked;
 
                     try {
-                        await apiClient.updateJournalEntry(entry.id, entry);
+                        const savedEntry = await apiClient.updateJournalEntry(entry.id, entry);
+                        Object.assign(entry, savedEntry);
                     } catch (error) {
                         console.error('Update failed', error);
                         entry.checked = originalState;
@@ -896,9 +930,7 @@ function initVoiceJournalApp() {
 
     // Event Listener für das Dropdown
     categorySelect.addEventListener('change', () => {
-        const raw = categorySelect.value;
-        const parsedId = raw ? parseInt(raw, 10) : null;
-        fetchJournalEntries(parsedId);
+        fetchJournalEntries(parseCategoryFilterValue(categorySelect.value));
     });
 
     // Event Listener für Neuer Eintrag Button
@@ -929,7 +961,7 @@ function initVoiceJournalApp() {
             journalEntriesContainer.appendChild(scrollSentinel);
             scrollSentinel.textContent = '';
             categorySelect.innerHTML = '<option value="">--Bitte eine Kategorie auswählen--</option>';
-            currentCategoryId = null;
+            currentCategoryFilter = null;
             hasMore = false;
 
             fetchCategories();
@@ -1000,7 +1032,7 @@ function initVoiceJournalApp() {
 
         // Kategorien Checkboxen generieren (virtuelle Kategorie "Gelöscht" ausblenden)
         editCategoriesContainer.innerHTML = '';
-        const currentSelectedCategoryId = parseInt(categorySelect.value, 10);
+        const currentSelectedFilter = parseCategoryFilterValue(categorySelect.value);
 
         allCategories
             .filter(isRealCategory)
@@ -1020,9 +1052,9 @@ function initVoiceJournalApp() {
                     }
                 } else {
                     // Neu: Aktuell ausgewählte echte Kategorie vorselektieren
-                    if (!Number.isNaN(currentSelectedCategoryId)
-                        && currentSelectedCategoryId !== CATEGORY_DELETED_ID
-                        && category.id === currentSelectedCategoryId) {
+                    if (typeof currentSelectedFilter === 'number'
+                        && currentSelectedFilter !== CATEGORY_DELETED_ID
+                        && category.id === currentSelectedFilter) {
                         checkbox.checked = true;
                     }
                 }
@@ -1133,17 +1165,21 @@ function initVoiceJournalApp() {
                     zoneId: targetZoneId
                 };
 
-                await apiClient.updateJournalEntry(currentEditingEntry.id, updatedEntry);
+                const savedEntry = await apiClient.updateJournalEntry(
+                    currentEditingEntry.id,
+                    updatedEntry
+                );
 
-                const stillInCurrentCategory = currentCategoryId === null
-                    || updatedEntry.categoryIds.includes(currentCategoryId);
-                const startDateChanged = updatedEntry.start_datetime !== previousStartDatetime;
+                const stillInCurrentView = currentCategoryFilter === null
+                    || currentCategoryFilter === CATEGORY_ALL_FILTER
+                    || savedEntry.categoryIds.includes(currentCategoryFilter);
+                const startDateChanged = savedEntry.start_datetime !== previousStartDatetime;
                 const checkableChanged = isEntryCheckable(previousCategoryIds)
-                    !== isEntryCheckable(updatedEntry.categoryIds);
+                    !== isEntryCheckable(savedEntry.categoryIds);
 
                 const entryElement = document.querySelector(`.journal-entry[data-id="${currentEditingEntry.id}"]`);
 
-                if (!stillInCurrentCategory) {
+                if (!stillInCurrentView) {
                     // Eintrag gehört nicht mehr zur angezeigten Kategorie -> aus Liste entfernen
                     if (entryElement) {
                         entryElement.remove();
@@ -1151,23 +1187,23 @@ function initVoiceJournalApp() {
                     }
                 } else if (startDateChanged || checkableChanged) {
                     // Reihenfolge, Datums-Header oder Checkbox-Modus geändert -> Liste neu laden
-                    Object.assign(currentEditingEntry, updatedEntry);
+                    Object.assign(currentEditingEntry, savedEntry);
                     closeEditModal();
-                    fetchJournalEntries(currentCategoryId, false);
+                    fetchJournalEntries(currentCategoryFilter, false);
                     return;
                 } else if (entryElement) {
-                    // In-Place-Update unter Beibehaltung von Markup und Layout
+                    // In-Place-Update mit dem vom Server zurückgelieferten kanonischen DTO
                     const contentElement = entryElement.querySelector('.entry-content');
                     const timestampElement = entryElement.querySelector('.timestamp');
 
                     if (contentElement instanceof HTMLElement) {
-                        renderEntryContent(contentElement, updatedEntry.content);
+                        renderEntryContent(contentElement, savedEntry.content);
                     }
                     if (timestampElement) {
                         timestampElement.textContent = formatTimeRange(
-                            updatedEntry.start_datetime,
-                            updatedEntry.stop_datetime,
-                            updatedEntry.zoneId
+                            savedEntry.start_datetime,
+                            savedEntry.stop_datetime,
+                            savedEntry.zoneId
                         );
                     }
 
@@ -1190,10 +1226,10 @@ function initVoiceJournalApp() {
                             entryElement.appendChild(categoriesDiv);
                         }
                     }
-                    renderOtherCategoryTags(categoriesDiv, updatedEntry.categoryIds);
+                    renderOtherCategoryTags(categoriesDiv, savedEntry.categoryIds);
 
                     // Lokales Objekt synchronisieren
-                    Object.assign(currentEditingEntry, updatedEntry);
+                    Object.assign(currentEditingEntry, savedEntry);
                 }
             } else {
                 /** @type {CreateJournalEntryDto} */
@@ -1209,25 +1245,30 @@ function initVoiceJournalApp() {
 
                 const createdEntry = await apiClient.createJournalEntry(newEntryPayload);
 
-                // Passende Kategorie anzeigen (wie in der App automatischer Wechsel, falls nötig)
-                const currentSelectedId = categorySelect.value ? parseInt(categorySelect.value, 10) : null;
+                // Passende Ansicht anzeigen ("Alle Einträge" behalten; sonst ggf. zur Kategorie des Eintrags wechseln)
+                const currentSelectedFilter = parseCategoryFilterValue(categorySelect.value);
                 const createdCategoryIds = createdEntry.categoryIds && createdEntry.categoryIds.length > 0
                     ? createdEntry.categoryIds
                     : selectedCategoryIds;
 
-                /** @type {number | null} */
-                let targetCategoryId = currentSelectedId;
-                if (createdCategoryIds.length > 0
-                    && (currentSelectedId === null
-                        || currentSelectedId === CATEGORY_DELETED_ID
-                        || !createdCategoryIds.includes(currentSelectedId))) {
-                    targetCategoryId = createdCategoryIds[0];
-                    categorySelect.value = String(targetCategoryId);
+                /** @type {CategoryFilter} */
+                let targetFilter = currentSelectedFilter;
+                if (currentSelectedFilter !== CATEGORY_ALL_FILTER) {
+                    if (createdCategoryIds.length > 0
+                        && (currentSelectedFilter === null
+                            || currentSelectedFilter === CATEGORY_DELETED_ID
+                            || !createdCategoryIds.includes(currentSelectedFilter))) {
+                        targetFilter = createdCategoryIds[0];
+                        categorySelect.value = String(targetFilter);
+                    } else if (currentSelectedFilter === null) {
+                        targetFilter = CATEGORY_ALL_FILTER;
+                        categorySelect.value = CATEGORY_ALL_FILTER;
+                    }
                 }
 
                 closeEditModal();
-                if (targetCategoryId !== null && !Number.isNaN(targetCategoryId)) {
-                    fetchJournalEntries(targetCategoryId, false);
+                if (targetFilter !== null) {
+                    fetchJournalEntries(targetFilter, false);
                 }
                 return;
             }

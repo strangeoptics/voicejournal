@@ -20,12 +20,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
 import java.io.ByteArrayOutputStream
 import java.time.ZoneId
 import java.util.Locale
@@ -82,6 +85,7 @@ class SpeechRecognitionManager(
     private val appContext: Context = context.applicationContext
     private var speechRecognizer: SpeechRecognizer? = null
     private var recordingJob: Job? = null
+    private var warmupJob: Job? = null
     @Volatile
     private var activeMlKitStopSignal: CompletableDeferred<Unit>? = null
     private val sessionCounter = AtomicLong(0L)
@@ -138,6 +142,22 @@ class SpeechRecognitionManager(
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
+        }
+    }
+
+    /**
+     * Pre-warms the on-device ML Kit GenAI recognizer in the background when [service] is
+     * [SpeechService.MLKIT_GENAI], minimizing first-word latency once recording begins.
+     */
+    fun warmup(service: SpeechService) {
+        if (service != SpeechService.MLKIT_GENAI || _isRecording.value) {
+            return
+        }
+        if (warmupJob?.isActive == true) {
+            return
+        }
+        warmupJob = scope.launch(Dispatchers.IO) {
+            mlKitSpeechClient.warmup(Locale.getDefault())
         }
     }
 
@@ -202,8 +222,9 @@ class SpeechRecognitionManager(
         _isRecording.value = false
         activeMlKitStopSignal?.complete(Unit)
         activeMlKitStopSignal = null
+        // Keep recordingJob reference so a rapid subsequent startListening() can cancelAndJoin()
+        // until NonCancellable session cleanup finishes and AICore releases the microphone.
         recordingJob?.cancel()
-        recordingJob = null
         val cancelAction = {
             try {
                 speechRecognizer?.cancel()
@@ -256,7 +277,8 @@ class SpeechRecognitionManager(
             return
         }
 
-        recordingJob?.cancel()
+        val previousJob = recordingJob
+        val activeWarmupJob = warmupJob
         val sessionId = sessionCounter.incrementAndGet()
         activeSessionId.set(sessionId)
         val stopSignal = CompletableDeferred<Unit>()
@@ -265,6 +287,23 @@ class SpeechRecognitionManager(
 
         recordingJob = scope.launch(Dispatchers.IO) {
             try {
+                // Ensure any previous session finishes stopRecognition()/close() before opening a
+                // new microphone session so AICore does not fail with ERROR_MLKIT_BUSY.
+                previousJob?.cancelAndJoin()
+                if (activeWarmupJob != null && activeWarmupJob.isActive) {
+                    val finishedWarmup = withTimeoutOrNull(MLKIT_WARMUP_WAIT_TIMEOUT_MS.milliseconds) {
+                        activeWarmupJob.join()
+                        true
+                    }
+                    if (finishedWarmup == null) {
+                        activeWarmupJob.cancelAndJoin()
+                    }
+                }
+
+                if (!isActive || activeSessionId.get() != sessionId) {
+                    return@launch
+                }
+
                 val outcome = runMlKitRecognitionSession(
                     client = mlKitSpeechClient,
                     locale = Locale.getDefault(),
@@ -322,11 +361,15 @@ class SpeechRecognitionManager(
             return
         }
 
-        recordingJob?.cancel()
+        val previousJob = recordingJob
         val sessionId = sessionCounter.incrementAndGet()
         activeSessionId.set(sessionId)
         _isRecording.value = true
         recordingJob = scope.launch(Dispatchers.IO) {
+            previousJob?.cancelAndJoin()
+            if (!isActive || activeSessionId.get() != sessionId) {
+                return@launch
+            }
             var audioRecord: AudioRecord? = null
             val audioData = ByteArrayOutputStream()
             val sampleRate = GOOGLE_CLOUD_SAMPLE_RATE_HZ
@@ -502,8 +545,11 @@ class SpeechRecognitionManager(
         _isRecording.value = false
         activeMlKitStopSignal?.complete(Unit)
         activeMlKitStopSignal = null
+        warmupJob?.cancel()
+        warmupJob = null
         recordingJob?.cancel()
         recordingJob = null
+        mlKitSpeechClient.close()
         speechRecognizer?.let { recognizer ->
             recognizer.setRecognitionListener(null)
             try {
@@ -521,6 +567,7 @@ class SpeechRecognitionManager(
     companion object {
         private const val TAG = "SpeechRecognitionManager"
         const val GOOGLE_CLOUD_SAMPLE_RATE_HZ = 16_000
+        private const val MLKIT_WARMUP_WAIT_TIMEOUT_MS = 500L
 
         const val ERROR_MLKIT_UNAVAILABLE = 1001
         const val ERROR_MLKIT_DOWNLOAD_FAILED = 1002

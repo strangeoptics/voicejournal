@@ -13,12 +13,17 @@ import com.example.voicejournal.util.MlKitGenAiSpeechClient
 import com.example.voicejournal.util.MlKitModelStatus
 import com.example.voicejournal.worker.PendingSpeechRetryWorker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
 
 sealed class MlKitModelUiState {
     data object Checking : MlKitModelUiState()
@@ -32,10 +37,139 @@ sealed class MlKitModelUiState {
     data class Error(val message: String) : MlKitModelUiState()
 }
 
+internal class MlKitModelStateController(
+    private val scope: CoroutineScope,
+    private val mlKitSpeechClient: MlKitGenAiSpeechClient,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) {
+    private val _uiState = MutableStateFlow<MlKitModelUiState>(MlKitModelUiState.Checking)
+    val uiState: StateFlow<MlKitModelUiState> = _uiState.asStateFlow()
+
+    private val jobLock = Any()
+    private var statusJob: Job? = null
+    private var downloadJob: Job? = null
+
+    fun refresh(force: Boolean = false) {
+        synchronized(jobLock) {
+            if (!force && (downloadJob?.isActive == true || statusJob?.isActive == true)) {
+                return
+            }
+            if (force) {
+                downloadJob?.cancel()
+                downloadJob = null
+            }
+            statusJob?.cancel()
+            statusJob = scope.launch(ioDispatcher) {
+                _uiState.value = MlKitModelUiState.Checking
+                try {
+                    when (mlKitSpeechClient.checkStatus()) {
+                        MlKitModelStatus.AVAILABLE -> {
+                            _uiState.value = MlKitModelUiState.Available
+                        }
+                        MlKitModelStatus.DOWNLOADABLE -> {
+                            _uiState.value = MlKitModelUiState.Downloadable
+                        }
+                        MlKitModelStatus.DOWNLOADING -> {
+                            ensureActive()
+                            startDownloadCollection(callerContext = coroutineContext)
+                        }
+                        MlKitModelStatus.UNAVAILABLE -> {
+                            _uiState.value = MlKitModelUiState.Unavailable
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.value = MlKitModelUiState.Error(
+                        e.localizedMessage ?: "Status konnte nicht geprüft werden"
+                    )
+                }
+            }
+        }
+    }
+
+    fun download() {
+        synchronized(jobLock) {
+            if (downloadJob?.isActive == true) {
+                return
+            }
+            statusJob?.cancel()
+            statusJob = null
+            startDownloadCollection()
+        }
+    }
+
+    private fun startDownloadCollection(callerContext: CoroutineContext? = null) {
+        synchronized(jobLock) {
+            if (callerContext != null && !callerContext.isActive) {
+                return
+            }
+            if (downloadJob?.isActive == true) {
+                return
+            }
+            downloadJob = scope.launch(ioDispatcher) {
+                var totalBytes = 0L
+                _uiState.value = MlKitModelUiState.Downloading()
+                try {
+                    mlKitSpeechClient.downloadModel().collect { event ->
+                        when (event) {
+                            is MlKitDownloadEvent.Started -> {
+                                totalBytes = event.bytesToDownload
+                                _uiState.value = MlKitModelUiState.Downloading(
+                                    bytesDownloaded = 0L,
+                                    totalBytes = totalBytes
+                                )
+                            }
+                            is MlKitDownloadEvent.Progress -> {
+                                _uiState.value = MlKitModelUiState.Downloading(
+                                    bytesDownloaded = event.totalBytesDownloaded,
+                                    totalBytes = totalBytes
+                                )
+                            }
+                            MlKitDownloadEvent.Completed -> {
+                                _uiState.value = MlKitModelUiState.Available
+                            }
+                            is MlKitDownloadEvent.Failed -> {
+                                _uiState.value = MlKitModelUiState.Error(event.message)
+                            }
+                        }
+                    }
+                    // If the download flow ends without a terminal Completed/Failed event,
+                    // re-query AICore status so the UI never stays stuck in Downloading.
+                    if (_uiState.value is MlKitModelUiState.Downloading) {
+                        _uiState.value = when (mlKitSpeechClient.checkStatus()) {
+                            MlKitModelStatus.AVAILABLE -> MlKitModelUiState.Available
+                            MlKitModelStatus.DOWNLOADABLE -> MlKitModelUiState.Downloadable
+                            MlKitModelStatus.DOWNLOADING -> MlKitModelUiState.Downloading()
+                            MlKitModelStatus.UNAVAILABLE -> MlKitModelUiState.Unavailable
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.value = MlKitModelUiState.Error(
+                        e.localizedMessage ?: "Download fehlgeschlagen"
+                    )
+                }
+            }
+        }
+    }
+
+    fun close() {
+        synchronized(jobLock) {
+            statusJob?.cancel()
+            statusJob = null
+            downloadJob?.cancel()
+            downloadJob = null
+        }
+        mlKitSpeechClient.close()
+    }
+}
+
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val applicationContext: Context,
-    private val mlKitSpeechClient: MlKitGenAiSpeechClient = DefaultMlKitGenAiSpeechClient()
+    mlKitSpeechClient: MlKitGenAiSpeechClient = DefaultMlKitGenAiSpeechClient()
 ) : ViewModel() {
 
     val isGpsTrackingEnabled: StateFlow<Boolean> = settingsRepository.isGpsTrackingEnabled
@@ -49,11 +183,11 @@ class SettingsViewModel(
     val truncationLength: StateFlow<Int> = settingsRepository.truncationLength
     val isDeveloperModeEnabled: StateFlow<Boolean> = settingsRepository.isDeveloperModeEnabled
 
-    private val _mlKitModelUiState = MutableStateFlow<MlKitModelUiState>(MlKitModelUiState.Checking)
-    val mlKitModelUiState: StateFlow<MlKitModelUiState> = _mlKitModelUiState.asStateFlow()
-
-    private var mlKitStatusJob: Job? = null
-    private var mlKitDownloadJob: Job? = null
+    private val mlKitModelController = MlKitModelStateController(
+        scope = viewModelScope,
+        mlKitSpeechClient = mlKitSpeechClient
+    )
+    val mlKitModelUiState: StateFlow<MlKitModelUiState> = mlKitModelController.uiState
 
     init {
         if (speechService.value == SpeechService.MLKIT_GENAI) {
@@ -95,70 +229,17 @@ class SettingsViewModel(
         }
     }
 
-    fun refreshMlKitModelStatus() {
-        if (mlKitDownloadJob?.isActive == true) {
-            return
-        }
-        mlKitStatusJob?.cancel()
-        mlKitStatusJob = viewModelScope.launch(Dispatchers.IO) {
-            _mlKitModelUiState.value = MlKitModelUiState.Checking
-            try {
-                _mlKitModelUiState.value = when (mlKitSpeechClient.checkStatus()) {
-                    MlKitModelStatus.AVAILABLE -> MlKitModelUiState.Available
-                    MlKitModelStatus.DOWNLOADABLE -> MlKitModelUiState.Downloadable
-                    MlKitModelStatus.DOWNLOADING -> MlKitModelUiState.Downloading()
-                    MlKitModelStatus.UNAVAILABLE -> MlKitModelUiState.Unavailable
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _mlKitModelUiState.value = MlKitModelUiState.Error(
-                    e.localizedMessage ?: "Status konnte nicht geprüft werden"
-                )
-            }
-        }
+    fun refreshMlKitModelStatus(force: Boolean = false) {
+        mlKitModelController.refresh(force = force)
     }
 
     fun downloadMlKitModel() {
-        if (mlKitDownloadJob?.isActive == true) {
-            return
-        }
-        mlKitStatusJob?.cancel()
-        mlKitDownloadJob = viewModelScope.launch(Dispatchers.IO) {
-            var totalBytes = 0L
-            _mlKitModelUiState.value = MlKitModelUiState.Downloading()
-            try {
-                mlKitSpeechClient.downloadModel().collect { event ->
-                    when (event) {
-                        is MlKitDownloadEvent.Started -> {
-                            totalBytes = event.bytesToDownload
-                            _mlKitModelUiState.value = MlKitModelUiState.Downloading(
-                                bytesDownloaded = 0L,
-                                totalBytes = totalBytes
-                            )
-                        }
-                        is MlKitDownloadEvent.Progress -> {
-                            _mlKitModelUiState.value = MlKitModelUiState.Downloading(
-                                bytesDownloaded = event.totalBytesDownloaded,
-                                totalBytes = totalBytes
-                            )
-                        }
-                        MlKitDownloadEvent.Completed -> {
-                            _mlKitModelUiState.value = MlKitModelUiState.Available
-                        }
-                        is MlKitDownloadEvent.Failed -> {
-                            _mlKitModelUiState.value = MlKitModelUiState.Error(event.message)
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _mlKitModelUiState.value = MlKitModelUiState.Error(
-                    e.localizedMessage ?: "Download fehlgeschlagen"
-                )
-            }
-        }
+        mlKitModelController.download()
+    }
+
+    override fun onCleared() {
+        mlKitModelController.close()
+        super.onCleared()
     }
 
     fun saveApiKey(apiKey: String) {

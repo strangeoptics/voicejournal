@@ -1,6 +1,7 @@
 package com.example.voicejournal
 
 import android.speech.SpeechRecognizer
+import com.example.voicejournal.ui.screens.formatMlKitDownloadProgress
 import com.example.voicejournal.util.DefaultMlKitGenAiSpeechClient
 import com.example.voicejournal.util.MlKitDownloadEvent
 import com.example.voicejournal.util.MlKitGenAiSpeechClient
@@ -14,21 +15,29 @@ import com.example.voicejournal.util.runMlKitRecognitionSession
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class MlKitGenAiSpeechTest {
 
@@ -72,6 +81,17 @@ class MlKitGenAiSpeechTest {
     }
 
     @Test
+    fun shouldInvalidateClientOnError_invalidatesOnlyFatalClientErrors() {
+        assertTrue(DefaultMlKitGenAiSpeechClient.shouldInvalidateClientOnError(SpeechRecognitionManager.ERROR_MLKIT_UNAVAILABLE))
+        assertTrue(DefaultMlKitGenAiSpeechClient.shouldInvalidateClientOnError(SpeechRecognitionManager.ERROR_MLKIT_SYSTEM_UPDATE))
+        assertTrue(DefaultMlKitGenAiSpeechClient.shouldInvalidateClientOnError(SpeechRecognitionManager.ERROR_MLKIT_GENERIC))
+
+        assertFalse(DefaultMlKitGenAiSpeechClient.shouldInvalidateClientOnError(SpeechRecognitionManager.ERROR_MLKIT_BUSY))
+        assertFalse(DefaultMlKitGenAiSpeechClient.shouldInvalidateClientOnError(SpeechRecognitionManager.ERROR_MLKIT_CANCELLED))
+        assertFalse(DefaultMlKitGenAiSpeechClient.shouldInvalidateClientOnError(SpeechRecognitionManager.ERROR_MLKIT_QUOTA_EXCEEDED))
+    }
+
+    @Test
     fun combineMlKitTranscript_mergesSegmentsAndDeduplicatesTrailingPartial() {
         assertEquals(
             "Einkaufen Milch. Brot und Äpfel",
@@ -99,7 +119,7 @@ class MlKitGenAiSpeechTest {
         val stopCalled = AtomicBoolean(false)
         val closed = AtomicBoolean(false)
         val fakeClient = FakeMlKitClient(
-            status = MlKitModelStatus.AVAILABLE,
+            statusProvider = { MlKitModelStatus.AVAILABLE },
             sessionFactory = {
                 FakeMlKitSession(
                     events = events.receiveAsFlow(),
@@ -116,7 +136,7 @@ class MlKitGenAiSpeechTest {
         val producer = launch {
             events.send(MlKitRecognitionEvent.PartialText("einkaufen"))
             events.send(MlKitRecognitionEvent.FinalText("einkaufen Milch und Brot."))
-            delay(150L)
+            delay(150.milliseconds)
             events.send(MlKitRecognitionEvent.PartialText("Außerdem"))
             events.send(MlKitRecognitionEvent.FinalText("Außerdem Äpfel."))
             stopSignal.complete(Unit)
@@ -141,11 +161,51 @@ class MlKitGenAiSpeechTest {
     }
 
     @Test
+    fun runMlKitRecognitionSession_cancellingMidSessionStillStopsAndClosesSession() = runBlocking {
+        val events = Channel<MlKitRecognitionEvent>(Channel.UNLIMITED)
+        val sessionStarted = CompletableDeferred<Unit>()
+        val stopCalls = AtomicInteger(0)
+        val closeCalls = AtomicInteger(0)
+        val fakeClient = FakeMlKitClient(
+            statusProvider = { MlKitModelStatus.AVAILABLE },
+            sessionFactory = {
+                FakeMlKitSession(
+                    events = flow {
+                        sessionStarted.complete(Unit)
+                        events.receiveAsFlow().collect { emit(it) }
+                    },
+                    onStop = { stopCalls.incrementAndGet() },
+                    onClose = { closeCalls.incrementAndGet() }
+                )
+            }
+        )
+
+        val sessionJob = launch(Dispatchers.Default) {
+            runMlKitRecognitionSession(
+                client = fakeClient,
+                locale = Locale.GERMANY,
+                maxRecordingTimeMs = 10_000L,
+                silenceTimeRequiredMs = 2_000L,
+                stopSignal = CompletableDeferred(),
+                onRecordingStopped = {}
+            )
+        }
+
+        withTimeout(2.seconds) {
+            sessionStarted.await()
+        }
+        sessionJob.cancelAndJoin()
+
+        assertEquals(1, stopCalls.get())
+        assertEquals(1, closeCalls.get())
+    }
+
+    @Test
     fun runMlKitRecognitionSession_doesNotCutOffBeforeFirstSpeechAndStopsAfterConfiguredSilence() = runBlocking {
         val events = Channel<MlKitRecognitionEvent>(Channel.UNLIMITED)
         val stopCalled = AtomicBoolean(false)
         val fakeClient = FakeMlKitClient(
-            status = MlKitModelStatus.AVAILABLE,
+            statusProvider = { MlKitModelStatus.AVAILABLE },
             sessionFactory = {
                 FakeMlKitSession(
                     events = events.receiveAsFlow(),
@@ -160,9 +220,9 @@ class MlKitGenAiSpeechTest {
         val stopSignal = CompletableDeferred<Unit>()
         val producer = launch {
             // Wait longer than silenceTimeRequiredMs BEFORE speaking -> must NOT cut off!
-            delay(650L)
+            delay(650.milliseconds)
             events.send(MlKitRecognitionEvent.PartialText("notiz"))
-            delay(150L)
+            delay(150.milliseconds)
             events.send(MlKitRecognitionEvent.FinalText("notiz später anrufen"))
             // Now stay silent -> silence watchdog should stop after ~500ms
         }
@@ -190,12 +250,14 @@ class MlKitGenAiSpeechTest {
         val downloadAttempts = AtomicInteger(0)
         val events = Channel<MlKitRecognitionEvent>(Channel.UNLIMITED)
         val fakeClient = FakeMlKitClient(
-            status = MlKitModelStatus.DOWNLOADABLE,
-            downloadFlow = flow {
-                downloadAttempts.incrementAndGet()
-                emit(MlKitDownloadEvent.Started(1000L))
-                emit(MlKitDownloadEvent.Progress(500L))
-                emit(MlKitDownloadEvent.Completed)
+            statusProvider = { MlKitModelStatus.DOWNLOADABLE },
+            downloadFlowProvider = {
+                flow {
+                    downloadAttempts.incrementAndGet()
+                    emit(MlKitDownloadEvent.Started(1000L))
+                    emit(MlKitDownloadEvent.Progress(500L))
+                    emit(MlKitDownloadEvent.Completed)
+                }
             },
             sessionFactory = {
                 FakeMlKitSession(
@@ -207,7 +269,7 @@ class MlKitGenAiSpeechTest {
 
         val stopSignal = CompletableDeferred<Unit>()
         launch {
-            delay(50L)
+            delay(50.milliseconds)
             events.send(MlKitRecognitionEvent.FinalText("hallo pixel"))
             events.send(MlKitRecognitionEvent.Completed)
         }
@@ -228,14 +290,16 @@ class MlKitGenAiSpeechTest {
     @Test
     fun runMlKitRecognitionSession_returnsDownloadFailureWhenOfflineDownloadFails() = runBlocking {
         val fakeClient = FakeMlKitClient(
-            status = MlKitModelStatus.DOWNLOADABLE,
-            downloadFlow = flow {
-                emit(
-                    MlKitDownloadEvent.Failed(
-                        errorCode = SpeechRecognitionManager.ERROR_MLKIT_DOWNLOAD_FAILED,
-                        message = "No network"
+            statusProvider = { MlKitModelStatus.DOWNLOADABLE },
+            downloadFlowProvider = {
+                flow {
+                    emit(
+                        MlKitDownloadEvent.Failed(
+                            errorCode = SpeechRecognitionManager.ERROR_MLKIT_DOWNLOAD_FAILED,
+                            message = "No network"
+                        )
                     )
-                )
+                }
             }
         )
 
@@ -256,7 +320,7 @@ class MlKitGenAiSpeechTest {
 
     @Test
     fun runMlKitRecognitionSession_returnsUnavailableWhenUnsupported() = runBlocking {
-        val fakeClient = FakeMlKitClient(status = MlKitModelStatus.UNAVAILABLE)
+        val fakeClient = FakeMlKitClient(statusProvider = { MlKitModelStatus.UNAVAILABLE })
         val outcome = runMlKitRecognitionSession(
             client = fakeClient,
             locale = Locale.GERMANY,
@@ -275,7 +339,7 @@ class MlKitGenAiSpeechTest {
     fun runMlKitRecognitionSession_deliversPartialFallbackWhenFlushTimesOutAfterStop() = runBlocking {
         val events = Channel<MlKitRecognitionEvent>(Channel.UNLIMITED)
         val fakeClient = FakeMlKitClient(
-            status = MlKitModelStatus.AVAILABLE,
+            statusProvider = { MlKitModelStatus.AVAILABLE },
             sessionFactory = {
                 FakeMlKitSession(
                     events = events.receiveAsFlow(),
@@ -289,7 +353,7 @@ class MlKitGenAiSpeechTest {
         val stopSignal = CompletableDeferred<Unit>()
         launch {
             events.send(MlKitRecognitionEvent.PartialText("termin morgen zehn uhr"))
-            delay(40L)
+            delay(40.milliseconds)
             stopSignal.complete(Unit)
         }
 
@@ -310,7 +374,7 @@ class MlKitGenAiSpeechTest {
     fun runMlKitRecognitionSession_returnsNoMatchWhenSessionCompletesEmpty() = runBlocking {
         val events = Channel<MlKitRecognitionEvent>(Channel.UNLIMITED)
         val fakeClient = FakeMlKitClient(
-            status = MlKitModelStatus.AVAILABLE,
+            statusProvider = { MlKitModelStatus.AVAILABLE },
             sessionFactory = {
                 FakeMlKitSession(
                     events = events.receiveAsFlow(),
@@ -320,7 +384,7 @@ class MlKitGenAiSpeechTest {
         )
         val stopSignal = CompletableDeferred<Unit>()
         launch {
-            delay(30L)
+            delay(30.milliseconds)
             events.send(MlKitRecognitionEvent.Completed)
         }
 
@@ -334,6 +398,139 @@ class MlKitGenAiSpeechTest {
         )
 
         assertEquals(MlKitSessionOutcome.Error(SpeechRecognizer.ERROR_NO_MATCH), outcome)
+    }
+
+    @Test
+    fun formatMlKitDownloadProgress_formatsPercentAndMegabytes() {
+        val mb = 1024L * 1024L
+        assertEquals(
+            "Modell wird heruntergeladen…",
+            formatMlKitDownloadProgress(bytesDownloaded = 0L, totalBytes = 0L, locale = Locale.GERMANY)
+        )
+        assertEquals(
+            "Modell wird heruntergeladen… (5,0 MB)",
+            formatMlKitDownloadProgress(bytesDownloaded = 5L * mb, totalBytes = 0L, locale = Locale.GERMANY)
+        )
+        assertEquals(
+            "Modell wird heruntergeladen… 25 % (50,0 / 200,0 MB)",
+            formatMlKitDownloadProgress(bytesDownloaded = 50L * mb, totalBytes = 200L * mb, locale = Locale.GERMANY)
+        )
+        assertEquals(
+            "Modell wird heruntergeladen… 100 % (250,0 / 200,0 MB)",
+            formatMlKitDownloadProgress(bytesDownloaded = 250L * mb, totalBytes = 200L * mb, locale = Locale.GERMANY)
+        )
+    }
+
+    @Test
+    fun mlKitModelStateController_downloadingStatusAttachesCollectorAndTransitionsToAvailable() = runBlocking {
+        val downloadEvents = Channel<MlKitDownloadEvent>(Channel.UNLIMITED)
+        val fakeClient = FakeMlKitClient(
+            statusProvider = { MlKitModelStatus.DOWNLOADING },
+            downloadFlowProvider = { downloadEvents.receiveAsFlow() }
+        )
+
+        val controller = MlKitModelStateController(
+            scope = this,
+            mlKitSpeechClient = fakeClient,
+            ioDispatcher = Dispatchers.Default
+        )
+        try {
+            controller.refresh()
+
+            val mb = 1024L * 1024L
+            downloadEvents.send(MlKitDownloadEvent.Started(200L * mb))
+            downloadEvents.send(MlKitDownloadEvent.Progress(100L * mb))
+
+            val progressState = withTimeout(2.seconds) {
+                controller.uiState.first {
+                    it is MlKitModelUiState.Downloading && it.bytesDownloaded == 100L * mb
+                }
+            }
+            assertEquals(MlKitModelUiState.Downloading(100L * mb, 200L * mb), progressState)
+
+            downloadEvents.send(MlKitDownloadEvent.Completed)
+            downloadEvents.close()
+
+            val finalState = withTimeout(2.seconds) {
+                controller.uiState.first { it is MlKitModelUiState.Available }
+            }
+            assertEquals(MlKitModelUiState.Available, finalState)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun mlKitModelStateController_rechecksStatusWhenDownloadFlowEndsWithoutTerminalEvent() = runBlocking {
+        val statusRef = AtomicReference(MlKitModelStatus.DOWNLOADING)
+        val fakeClient = FakeMlKitClient(
+            statusProvider = { statusRef.get() },
+            downloadFlowProvider = {
+                flow {
+                    emit(MlKitDownloadEvent.Started(100L))
+                    // Simulate download completing externally without Completed event
+                    statusRef.set(MlKitModelStatus.AVAILABLE)
+                }
+            }
+        )
+
+        val controller = MlKitModelStateController(
+            scope = this,
+            mlKitSpeechClient = fakeClient,
+            ioDispatcher = Dispatchers.Default
+        )
+        try {
+            controller.refresh()
+            val finalState = withTimeout(2.seconds) {
+                controller.uiState.first { it is MlKitModelUiState.Available }
+            }
+            assertEquals(MlKitModelUiState.Available, finalState)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun mlKitModelStateController_forceRefreshEscapesStalledDownloadAndCloseReleasesClient() = runBlocking {
+        val statusRef = AtomicReference(MlKitModelStatus.DOWNLOADING)
+        val downloadStarted = CompletableDeferred<Unit>()
+        val clientClosed = AtomicBoolean(false)
+        val fakeClient = FakeMlKitClient(
+            statusProvider = { statusRef.get() },
+            downloadFlowProvider = {
+                flow {
+                    downloadStarted.complete(Unit)
+                    // Stall indefinitely until cancelled
+                    CompletableDeferred<Unit>().await()
+                }
+            },
+            onClose = { clientClosed.set(true) }
+        )
+
+        val controller = MlKitModelStateController(
+            scope = this,
+            mlKitSpeechClient = fakeClient,
+            ioDispatcher = Dispatchers.Default
+        )
+        controller.refresh()
+        withTimeout(2.seconds) {
+            downloadStarted.await()
+        }
+
+        // Non-forced refresh must not interrupt active download collection
+        statusRef.set(MlKitModelStatus.AVAILABLE)
+        controller.refresh(force = false)
+        assertTrue(controller.uiState.value is MlKitModelUiState.Downloading)
+
+        // Forced refresh (user taps "Status prüfen") escapes stalled download and reflects real state
+        controller.refresh(force = true)
+        val recoveredState = withTimeout(2.seconds) {
+            controller.uiState.first { it is MlKitModelUiState.Available }
+        }
+        assertEquals(MlKitModelUiState.Available, recoveredState)
+
+        controller.close()
+        assertTrue(clientClosed.get())
     }
 
     @Test
@@ -357,15 +554,17 @@ class MlKitGenAiSpeechTest {
     }
 
     private class FakeMlKitClient(
-        private val status: MlKitModelStatus,
-        private val downloadFlow: Flow<MlKitDownloadEvent> = emptyFlow(),
+        private val statusProvider: () -> MlKitModelStatus,
+        private val downloadFlowProvider: () -> Flow<MlKitDownloadEvent> = { emptyFlow() },
         private val sessionFactory: () -> MlKitSpeechSession = {
             FakeMlKitSession(emptyFlow())
-        }
+        },
+        private val onClose: () -> Unit = {}
     ) : MlKitGenAiSpeechClient {
-        override suspend fun checkStatus(locale: Locale): MlKitModelStatus = status
-        override fun downloadModel(locale: Locale): Flow<MlKitDownloadEvent> = downloadFlow
+        override suspend fun checkStatus(locale: Locale): MlKitModelStatus = statusProvider()
+        override fun downloadModel(locale: Locale): Flow<MlKitDownloadEvent> = downloadFlowProvider()
         override suspend fun startMicSession(locale: Locale): MlKitSpeechSession = sessionFactory()
+        override fun close() = onClose()
     }
 
     private class FakeMlKitSession(

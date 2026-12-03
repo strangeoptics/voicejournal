@@ -14,6 +14,7 @@ import com.google.mlkit.genai.speechrecognition.speechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.speechRecognizerRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -21,13 +22,20 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
 
 enum class MlKitModelStatus {
     AVAILABLE,
@@ -61,6 +69,8 @@ interface MlKitGenAiSpeechClient {
     suspend fun checkStatus(locale: Locale = Locale.getDefault()): MlKitModelStatus
     fun downloadModel(locale: Locale = Locale.getDefault()): Flow<MlKitDownloadEvent>
     suspend fun startMicSession(locale: Locale = Locale.getDefault()): MlKitSpeechSession
+    suspend fun warmup(locale: Locale = Locale.getDefault()) {}
+    fun close() {}
 }
 
 internal sealed class MlKitSessionOutcome {
@@ -89,7 +99,8 @@ internal suspend fun runMlKitRecognitionSession(
     onRecordingStopped: () -> Unit,
     clockMs: () -> Long = System::currentTimeMillis,
     silencePollIntervalMs: Long = 100L,
-    stopFlushTimeoutMs: Long = 5_000L
+    stopFlushTimeoutMs: Long = 5_000L,
+    cleanupStopTimeoutMs: Long = 2_000L
 ): MlKitSessionOutcome {
     when (client.checkStatus(locale)) {
         MlKitModelStatus.UNAVAILABLE -> {
@@ -130,12 +141,12 @@ internal suspend fun runMlKitRecognitionSession(
     }
 
     val session = client.startMicSession(locale)
-    val committedSegments = mutableListOf<String>()
-    var currentPartial = ""
-    var lastActivityKey = ""
-    var terminalErrorCode: Int? = null
+    val committedSegments = Collections.synchronizedList(mutableListOf<String>())
+    val currentPartial = AtomicReference("")
+    val terminalErrorCode = AtomicInteger(NO_TERMINAL_ERROR)
     val hasReceivedSpeech = AtomicBoolean(false)
     val lastSpeechActivityMs = AtomicLong(0L)
+    var lastActivityKey = ""
 
     try {
         coroutineScope {
@@ -149,7 +160,7 @@ internal suspend fun runMlKitRecognitionSession(
                     when (event) {
                         is MlKitRecognitionEvent.PartialText -> {
                             val trimmed = event.text.trim()
-                            currentPartial = trimmed
+                            currentPartial.set(trimmed)
                             if (trimmed.isNotEmpty() && trimmed != lastActivityKey) {
                                 lastActivityKey = trimmed
                                 hasReceivedSpeech.set(true)
@@ -165,7 +176,7 @@ internal suspend fun runMlKitRecognitionSession(
                                 hasReceivedSpeech.set(true)
                                 lastSpeechActivityMs.set(clockMs())
                             }
-                            currentPartial = ""
+                            currentPartial.set("")
                             true
                         }
                         is MlKitRecognitionEvent.AudioLevel -> true
@@ -174,7 +185,7 @@ internal suspend fun runMlKitRecognitionSession(
                             if (event.errorCode != SpeechRecognitionManager.ERROR_MLKIT_CANCELLED ||
                                 !stopSignal.isCompleted
                             ) {
-                                terminalErrorCode = event.errorCode
+                                terminalErrorCode.set(event.errorCode)
                             }
                             false
                         }
@@ -183,14 +194,14 @@ internal suspend fun runMlKitRecognitionSession(
             }
 
             val maxTimeJob = launch {
-                delay(maxRecordingTimeMs.coerceAtLeast(1_000L))
+                delay(maxRecordingTimeMs.coerceAtLeast(1_000L).milliseconds)
                 requestStop()
             }
 
             val silenceJob = launch {
                 val silenceLimitMs = silenceTimeRequiredMs.coerceAtLeast(500L)
                 while (isActive && !stopSignal.isCompleted) {
-                    delay(silencePollIntervalMs)
+                    delay(silencePollIntervalMs.milliseconds)
                     if (hasReceivedSpeech.get()) {
                         val elapsed = clockMs() - lastSpeechActivityMs.get()
                         if (elapsed >= silenceLimitMs) {
@@ -205,7 +216,7 @@ internal suspend fun runMlKitRecognitionSession(
                 stopSignal.await()
                 onRecordingStopped()
                 session.stop()
-                delay(stopFlushTimeoutMs)
+                delay(stopFlushTimeoutMs.milliseconds)
                 if (collectJob.isActive) {
                     collectJob.cancel()
                 }
@@ -218,20 +229,36 @@ internal suspend fun runMlKitRecognitionSession(
         }
     } finally {
         onRecordingStopped()
-        session.close()
+        withContext(NonCancellable) {
+            withTimeoutOrNull(cleanupStopTimeoutMs.milliseconds) {
+                session.stop()
+            }
+            session.close()
+        }
     }
 
-    val transcript = combineMlKitTranscript(committedSegments, currentPartial)
+    val segmentsSnapshot = synchronized(committedSegments) { committedSegments.toList() }
+    val transcript = combineMlKitTranscript(segmentsSnapshot, currentPartial.get())
+    val errorCode = terminalErrorCode.get()
     return when {
         transcript.isNotEmpty() -> {
             MlKitSessionOutcome.Success(HttpGoogleCloudSpeechClient.capitalizeFirstLetter(transcript))
         }
-        terminalErrorCode != null -> MlKitSessionOutcome.Error(terminalErrorCode!!)
+        errorCode != NO_TERMINAL_ERROR -> MlKitSessionOutcome.Error(errorCode)
         else -> MlKitSessionOutcome.Error(AndroidSpeechRecognizer.ERROR_NO_MATCH)
     }
 }
 
+private const val NO_TERMINAL_ERROR = Int.MIN_VALUE
+
 class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
+
+    private val clientMutex = Mutex()
+    private val clientRefLock = Any()
+    private val isClosed = AtomicBoolean(false)
+    private var cachedRequestedLocale: Locale? = null
+    private var cachedClient: SpeechRecognizer? = null
+    private var isWarmedUp: Boolean = false
 
     private fun createClient(locale: Locale): SpeechRecognizer {
         val options = speechRecognizerOptions {
@@ -241,23 +268,37 @@ class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
         return SpeechRecognition.getClient(options)
     }
 
-    private suspend fun resolveEffectiveLocale(requestedLocale: Locale): Pair<Locale, MlKitModelStatus> {
-        val primaryStatus = checkStatusForLocale(requestedLocale)
-        if (primaryStatus != MlKitModelStatus.UNAVAILABLE) {
-            return requestedLocale to primaryStatus
+    private fun closeCachedClientLocked() {
+        val existing = synchronized(clientRefLock) {
+            val current = cachedClient
+            cachedClient = null
+            cachedRequestedLocale = null
+            isWarmedUp = false
+            current
         }
-        val fallback = fallbackLocaleFor(requestedLocale)
-        if (fallback != null && fallback != requestedLocale) {
-            val fallbackStatus = checkStatusForLocale(fallback)
-            if (fallbackStatus != MlKitModelStatus.UNAVAILABLE) {
-                return fallback to fallbackStatus
-            }
+        if (existing != null) {
+            runCatching { existing.close() }
         }
-        return requestedLocale to primaryStatus
     }
 
-    private suspend fun checkStatusForLocale(locale: Locale): MlKitModelStatus {
-        val client = createClient(locale)
+    private fun storeCachedClient(requestedLocale: Locale, client: SpeechRecognizer): Boolean {
+        val stored = synchronized(clientRefLock) {
+            if (isClosed.get()) {
+                false
+            } else {
+                cachedRequestedLocale = requestedLocale
+                cachedClient = client
+                isWarmedUp = false
+                true
+            }
+        }
+        if (!stored) {
+            runCatching { client.close() }
+        }
+        return stored
+    }
+
+    private suspend fun checkStatusOnClient(client: SpeechRecognizer, locale: Locale): MlKitModelStatus {
         return try {
             mapFeatureStatus(client.checkStatus())
         } catch (e: CancellationException) {
@@ -265,22 +306,141 @@ class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to check ML Kit GenAI speech status for $locale", e)
             MlKitModelStatus.UNAVAILABLE
-        } finally {
-            runCatching { client.close() }
+        }
+    }
+
+    /**
+     * Resolves and caches a single reusable [SpeechRecognizer] for [requestedLocale] (falling back
+     * to a supported regional variant such as `de-DE` when needed) and returns its current status.
+     */
+    private suspend fun ensureClientAndCheckStatus(requestedLocale: Locale): Pair<SpeechRecognizer?, MlKitModelStatus> {
+        return clientMutex.withLock {
+            if (isClosed.get()) {
+                return@withLock null to MlKitModelStatus.UNAVAILABLE
+            }
+            val existing = cachedClient
+            if (existing != null && cachedRequestedLocale == requestedLocale) {
+                val status = checkStatusOnClient(existing, requestedLocale)
+                if (status != MlKitModelStatus.UNAVAILABLE) {
+                    return@withLock existing to status
+                }
+                closeCachedClientLocked()
+            } else if (existing != null) {
+                closeCachedClientLocked()
+            }
+
+            val primaryClient = createClient(requestedLocale)
+            val primaryStatus = checkStatusOnClient(primaryClient, requestedLocale)
+            if (primaryStatus != MlKitModelStatus.UNAVAILABLE) {
+                return@withLock if (storeCachedClient(requestedLocale, primaryClient)) {
+                    primaryClient to primaryStatus
+                } else {
+                    null to MlKitModelStatus.UNAVAILABLE
+                }
+            }
+            runCatching { primaryClient.close() }
+
+            val fallbackLocale = fallbackLocaleFor(requestedLocale)
+            if (fallbackLocale != null && fallbackLocale != requestedLocale) {
+                val fallbackClient = createClient(fallbackLocale)
+                val fallbackStatus = checkStatusOnClient(fallbackClient, fallbackLocale)
+                if (fallbackStatus != MlKitModelStatus.UNAVAILABLE) {
+                    return@withLock if (storeCachedClient(requestedLocale, fallbackClient)) {
+                        fallbackClient to fallbackStatus
+                    } else {
+                        null to MlKitModelStatus.UNAVAILABLE
+                    }
+                }
+                runCatching { fallbackClient.close() }
+            }
+
+            null to MlKitModelStatus.UNAVAILABLE
+        }
+    }
+
+    /**
+     * Returns the already-cached [SpeechRecognizer] for [requestedLocale] without issuing a
+     * redundant `checkStatus()` IPC call, creating it only if none is cached yet.
+     */
+    private suspend fun getOrCreateClient(requestedLocale: Locale): SpeechRecognizer {
+        val existing = clientMutex.withLock {
+            synchronized(clientRefLock) {
+                if (!isClosed.get() && cachedRequestedLocale == requestedLocale) {
+                    cachedClient
+                } else {
+                    null
+                }
+            }
+        }
+        if (existing != null) {
+            return existing
+        }
+        val (resolved, _) = ensureClientAndCheckStatus(requestedLocale)
+        if (resolved != null) {
+            return resolved
+        }
+        return clientMutex.withLock {
+            closeCachedClientLocked()
+            val client = createClient(requestedLocale)
+            storeCachedClient(requestedLocale, client)
+            client
+        }
+    }
+
+    private suspend fun invalidateClientIfMatches(client: SpeechRecognizer) {
+        clientMutex.withLock {
+            if (cachedClient === client) {
+                closeCachedClientLocked()
+            }
         }
     }
 
     override suspend fun checkStatus(locale: Locale): MlKitModelStatus {
-        return resolveEffectiveLocale(locale).second
+        return ensureClientAndCheckStatus(locale).second
+    }
+
+    override suspend fun warmup(locale: Locale) {
+        val (client, status) = ensureClientAndCheckStatus(locale)
+        if (client == null || status != MlKitModelStatus.AVAILABLE) {
+            return
+        }
+        val shouldWarmup = clientMutex.withLock {
+            if (cachedClient === client && !isWarmedUp && !isClosed.get()) {
+                isWarmedUp = true
+                true
+            } else {
+                false
+            }
+        }
+        if (!shouldWarmup) {
+            return
+        }
+        try {
+            client.warmup()
+        } catch (e: CancellationException) {
+            clientMutex.withLock {
+                if (cachedClient === client) {
+                    isWarmedUp = false
+                }
+            }
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "ML Kit GenAI warmup failed for $locale", e)
+            clientMutex.withLock {
+                if (cachedClient === client) {
+                    isWarmedUp = false
+                }
+            }
+        }
     }
 
     override fun downloadModel(locale: Locale): Flow<MlKitDownloadEvent> = flow {
-        val (effectiveLocale, status) = resolveEffectiveLocale(locale)
+        val (client, status) = ensureClientAndCheckStatus(locale)
         if (status == MlKitModelStatus.AVAILABLE) {
             emit(MlKitDownloadEvent.Completed)
             return@flow
         }
-        if (status == MlKitModelStatus.UNAVAILABLE) {
+        if (client == null || status == MlKitModelStatus.UNAVAILABLE) {
             emit(
                 MlKitDownloadEvent.Failed(
                     errorCode = SpeechRecognitionManager.ERROR_MLKIT_UNAVAILABLE,
@@ -290,7 +450,6 @@ class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
             return@flow
         }
 
-        val client = createClient(effectiveLocale)
         try {
             client.download().collect { downloadStatus ->
                 when (downloadStatus) {
@@ -330,17 +489,16 @@ class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
                     message = e.localizedMessage ?: "Model download failed"
                 )
             )
-        } finally {
-            runCatching { client.close() }
         }
     }
 
     override suspend fun startMicSession(locale: Locale): MlKitSpeechSession {
-        val (effectiveLocale, _) = resolveEffectiveLocale(locale)
-        val client = createClient(effectiveLocale)
+        val client = getOrCreateClient(locale)
         val request = speechRecognizerRequest {
             audioSource = AudioSource.fromMic()
         }
+        val stopExecuted = AtomicBoolean(false)
+        val sessionClosed = AtomicBoolean(false)
 
         val rawEvents: Flow<MlKitRecognitionEvent> = client.startRecognition(request)
             .map { response ->
@@ -355,11 +513,17 @@ class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
                         MlKitRecognitionEvent.AudioLevel(response.audioLevel)
                     }
                     is SpeechRecognizerResponse.CompletedResponse -> {
+                        stopExecuted.set(true)
                         MlKitRecognitionEvent.Completed
                     }
                     is SpeechRecognizerResponse.ErrorResponse -> {
+                        stopExecuted.set(true)
+                        val mappedCode = mapGenAiErrorCode(response.e)
+                        if (shouldInvalidateClientOnError(mappedCode)) {
+                            invalidateClientIfMatches(client)
+                        }
                         MlKitRecognitionEvent.Error(
-                            errorCode = mapGenAiErrorCode(response.e),
+                            errorCode = mappedCode,
                             message = response.e.localizedMessage
                                 ?: "ML Kit GenAI error (${response.e.errorCode})"
                         )
@@ -367,10 +531,14 @@ class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
                 }
             }
             .catch { throwable ->
+                stopExecuted.set(true)
                 val mappedCode = if (throwable is GenAiException) {
                     mapGenAiErrorCode(throwable)
                 } else {
                     SpeechRecognitionManager.ERROR_MLKIT_GENERIC
+                }
+                if (shouldInvalidateClientOnError(mappedCode)) {
+                    invalidateClientIfMatches(client)
                 }
                 emit(
                     MlKitRecognitionEvent.Error(
@@ -379,17 +547,18 @@ class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
                     )
                 )
             }
-            .onCompletion {
-                runCatching { client.close() }
-            }
 
         return object : MlKitSpeechSession {
             override val events: Flow<MlKitRecognitionEvent> = rawEvents
 
             override suspend fun stop() {
+                if (!stopExecuted.compareAndSet(false, true)) {
+                    return
+                }
                 try {
                     client.stopRecognition()
                 } catch (e: CancellationException) {
+                    stopExecuted.set(false)
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Error stopping ML Kit GenAI recognition", e)
@@ -397,13 +566,42 @@ class DefaultMlKitGenAiSpeechClient : MlKitGenAiSpeechClient {
             }
 
             override fun close() {
-                runCatching { client.close() }
+                // Keep the warmed-up SpeechRecognizer cached for subsequent sessions;
+                // only close it if the parent DefaultMlKitGenAiSpeechClient was closed.
+                if (!sessionClosed.compareAndSet(false, true)) {
+                    return
+                }
+                if (isClosed.get()) {
+                    runCatching { client.close() }
+                }
             }
+        }
+    }
+
+    override fun close() {
+        val toClose = synchronized(clientRefLock) {
+            if (!isClosed.compareAndSet(false, true)) {
+                return
+            }
+            val current = cachedClient
+            cachedClient = null
+            cachedRequestedLocale = null
+            isWarmedUp = false
+            current
+        }
+        if (toClose != null) {
+            runCatching { toClose.close() }
         }
     }
 
     companion object {
         private const val TAG = "MlKitGenAiSpeechClient"
+
+        internal fun shouldInvalidateClientOnError(errorCode: Int): Boolean {
+            return errorCode == SpeechRecognitionManager.ERROR_MLKIT_UNAVAILABLE ||
+                errorCode == SpeechRecognitionManager.ERROR_MLKIT_SYSTEM_UPDATE ||
+                errorCode == SpeechRecognitionManager.ERROR_MLKIT_GENERIC
+        }
 
         internal fun fallbackLocaleFor(locale: Locale): Locale? {
             return when {

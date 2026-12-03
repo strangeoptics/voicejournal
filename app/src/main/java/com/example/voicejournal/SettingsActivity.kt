@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.ui.screens.SettingsScreen
 import com.example.voicejournal.ui.theme.VoicejournalTheme
 import java.net.Inet4Address
@@ -141,11 +142,18 @@ class SettingsActivity : ComponentActivity() {
                     onSilenceTimeRequiredChanged = viewModel::saveSilenceTimeRequired,
                     onTruncationLengthChanged = viewModel::saveTruncationLength,
                     onDeveloperModeEnableChanged = viewModel::saveDeveloperModeEnabled,
-                    onRefreshMlKitStatus = viewModel::refreshMlKitModelStatus,
+                    onRefreshMlKitStatus = { viewModel.refreshMlKitModelStatus(force = true) },
                     onDownloadMlKitModel = viewModel::downloadMlKitModel,
                     onBackPressed = { finish() }
                 )
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (viewModel.speechService.value == SpeechService.MLKIT_GENAI) {
+            viewModel.refreshMlKitModelStatus(force = false)
         }
     }
 

@@ -157,6 +157,13 @@ class EditEntryActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::speechRecognitionManager.isInitialized) {
+            speechRecognitionManager.warmup(viewModel.speechService.value)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         if (::speechRecognitionManager.isInitialized) {

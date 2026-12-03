@@ -58,6 +58,7 @@ import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.ui.theme.VoicejournalTheme
 import com.example.voicejournal.worker.LocationWorker
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -352,13 +353,10 @@ fun SettingsScreen(
                                     )
                                 }
                                 is MlKitModelUiState.Downloading -> {
-                                    val progressText = if (mlKitModelUiState.totalBytes > 0L) {
-                                        val percent = ((mlKitModelUiState.bytesDownloaded * 100L) /
-                                            mlKitModelUiState.totalBytes).coerceIn(0L, 100L)
-                                        "Modell wird heruntergeladen… $percent %"
-                                    } else {
-                                        "Modell wird heruntergeladen…"
-                                    }
+                                    val progressText = formatMlKitDownloadProgress(
+                                        bytesDownloaded = mlKitModelUiState.bytesDownloaded,
+                                        totalBytes = mlKitModelUiState.totalBytes
+                                    )
                                     Text(
                                         text = progressText,
                                         style = MaterialTheme.typography.bodyMedium
@@ -390,9 +388,7 @@ fun SettingsScreen(
                                 }
                             }
 
-                            if (mlKitModelUiState !is MlKitModelUiState.Checking &&
-                                mlKitModelUiState !is MlKitModelUiState.Downloading
-                            ) {
+                            if (mlKitModelUiState !is MlKitModelUiState.Checking) {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -502,6 +498,28 @@ fun SettingsScreen(
             }
         }
     )
+}
+
+internal fun formatMlKitDownloadProgress(
+    bytesDownloaded: Long,
+    totalBytes: Long,
+    locale: Locale = Locale.GERMANY
+): String {
+    val bytesPerMb = 1024.0 * 1024.0
+    val downloadedMb = bytesDownloaded.coerceAtLeast(0L) / bytesPerMb
+    return when {
+        totalBytes > 0L -> {
+            val percent = ((bytesDownloaded.coerceAtLeast(0L) * 100L) / totalBytes).coerceIn(0L, 100L)
+            val totalMb = totalBytes / bytesPerMb
+            val mbText = String.format(locale, "%.1f / %.1f MB", downloadedMb, totalMb)
+            "Modell wird heruntergeladen… $percent % ($mbText)"
+        }
+        bytesDownloaded > 0L -> {
+            val mbText = String.format(locale, "%.1f MB", downloadedMb)
+            "Modell wird heruntergeladen… ($mbText)"
+        }
+        else -> "Modell wird heruntergeladen…"
+    }
 }
 
 @Preview(name = "Settings - GPS Intensiv (5 Min.)", locale = "de")

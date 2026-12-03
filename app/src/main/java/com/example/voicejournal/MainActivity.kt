@@ -507,6 +507,13 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::speechRecognitionManager.isInitialized) {
+            speechRecognitionManager.warmup(viewModel.speechService.value)
+        }
+    }
+
     override fun onDestroy() {
         if (::speechRecognitionManager.isInitialized) {
             speechRecognitionManager.destroy()

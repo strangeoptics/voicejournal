@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
@@ -20,6 +22,14 @@ object JournalConstants {
     const val CATEGORY_DELETED_ID = -1
     const val CATEGORY_DELETED_NAME = "Gelöscht"
     const val SQLITE_MAX_BIND_PARAMS = 900
+
+    val DEFAULT_CATEGORIES: List<Category> = listOf(
+        Category(category = "journal", aliases = "journal,tagebuch", orderIndex = 0),
+        Category(category = "todo", aliases = "todo,to-do,todoo", orderIndex = 1),
+        Category(category = "kaufen", aliases = "kaufen,einkaufen", orderIndex = 2),
+        Category(category = "baumarkt", aliases = "baumarkt", orderIndex = 3),
+        Category(category = "eloisa", aliases = "eloisa,luisa", orderIndex = 4)
+    )
 
     fun isVirtualDeletedCategory(category: Category): Boolean {
         return category.id == CATEGORY_DELETED_ID ||
@@ -103,11 +113,29 @@ class JournalRepository internal constructor(
         categories.filterNot { JournalConstants.isVirtualDeletedCategory(it) }
     }
 
+    private val defaultCategoriesMutex = Mutex()
+
     private val _entryCreatedEvents = MutableSharedFlow<UUID>(extraBufferCapacity = 1)
     val entryCreatedEvents: SharedFlow<UUID> = _entryCreatedEvents.asSharedFlow()
 
     fun notifyEntryCreated(entryId: UUID) {
         _entryCreatedEvents.tryEmit(entryId)
+    }
+
+    suspend fun ensureDefaultCategoriesSeeded(
+        areDefaultCategoriesAdded: () -> Boolean,
+        markDefaultCategoriesAdded: () -> Unit
+    ) {
+        if (areDefaultCategoriesAdded()) return
+        defaultCategoriesMutex.withLock {
+            if (areDefaultCategoriesAdded()) return
+            runInTransaction {
+                JournalConstants.DEFAULT_CATEGORIES.forEach { category ->
+                    insertCategory(category)
+                }
+            }
+            markDefaultCategoriesAdded()
+        }
     }
 
     suspend fun getEntriesPager(

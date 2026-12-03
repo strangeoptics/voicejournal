@@ -35,6 +35,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 @Serializable
@@ -80,6 +81,8 @@ class SpeechRecognitionManager(
     private val appContext: Context = context.applicationContext
     private var speechRecognizer: SpeechRecognizer? = null
     private var recordingJob: Job? = null
+    private val sessionCounter = AtomicLong(0L)
+    private val activeSessionId = AtomicLong(0L)
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 
@@ -92,7 +95,11 @@ class SpeechRecognitionManager(
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
             speechRecognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle?) {
+                    val sessionId = activeSessionId.getAndSet(0L)
                     _isRecording.value = false
+                    if (sessionId == 0L) {
+                        return
+                    }
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     if (matches.isNullOrEmpty()) {
                         onError?.invoke(SpeechRecognizer.ERROR_NO_MATCH)
@@ -108,7 +115,11 @@ class SpeechRecognitionManager(
                 }
 
                 override fun onError(error: Int) {
+                    val sessionId = activeSessionId.getAndSet(0L)
                     _isRecording.value = false
+                    if (sessionId == 0L) {
+                        return
+                    }
                     onError?.invoke(error)
                 }
 
@@ -117,7 +128,9 @@ class SpeechRecognitionManager(
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
-                    _isRecording.value = false
+                    if (activeSessionId.get() != 0L) {
+                        _isRecording.value = false
+                    }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -147,8 +160,36 @@ class SpeechRecognitionManager(
             // For Google Cloud, setting _isRecording to false exits the PCM read loop cleanly
             _isRecording.value = false
             // For Android SpeechRecognizer
-            scope.launch(Dispatchers.Main) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
                 speechRecognizer?.stopListening()
+            } else {
+                scope.launch(Dispatchers.Main) {
+                    speechRecognizer?.stopListening()
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancels any active recording or pending transcription without delivering results or
+     * tearing down the underlying [SpeechRecognizer] instance.
+     */
+    fun cancelListening() {
+        activeSessionId.set(0L)
+        _isRecording.value = false
+        recordingJob?.cancel()
+        recordingJob = null
+        val cancelAction = {
+            try {
+                speechRecognizer?.cancel()
+            } catch (_: Exception) {
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cancelAction()
+        } else {
+            scope.launch(Dispatchers.Main) {
+                cancelAction()
             }
         }
     }
@@ -159,6 +200,10 @@ class SpeechRecognitionManager(
             onError?.invoke(SpeechRecognizer.ERROR_CLIENT)
             return
         }
+        recordingJob?.cancel()
+        recordingJob = null
+        val sessionId = sessionCounter.incrementAndGet()
+        activeSessionId.set(sessionId)
         _isRecording.value = true
         val speechRecognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -169,7 +214,9 @@ class SpeechRecognitionManager(
             recognizer.startListening(speechRecognizerIntent)
         } else {
             scope.launch(Dispatchers.Main) {
-                recognizer.startListening(speechRecognizerIntent)
+                if (activeSessionId.get() == sessionId) {
+                    recognizer.startListening(speechRecognizerIntent)
+                }
             }
         }
     }
@@ -185,6 +232,9 @@ class SpeechRecognitionManager(
             return
         }
 
+        recordingJob?.cancel()
+        val sessionId = sessionCounter.incrementAndGet()
+        activeSessionId.set(sessionId)
         _isRecording.value = true
         recordingJob = scope.launch(Dispatchers.IO) {
             var audioRecord: AudioRecord? = null
@@ -196,9 +246,7 @@ class SpeechRecognitionManager(
                 val minBufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
                 if (minBufferSize <= 0) {
                     Log.e("SpeechRecognitionManager", "Invalid minBufferSize from AudioRecord: $minBufferSize")
-                    withContext(Dispatchers.Main) {
-                        onError?.invoke(SpeechRecognizer.ERROR_AUDIO)
-                    }
+                    dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_AUDIO)
                     return@launch
                 }
                 val bufferSize = minBufferSize * 2
@@ -214,9 +262,7 @@ class SpeechRecognitionManager(
 
                 if (record.state != AudioRecord.STATE_INITIALIZED) {
                     Log.e("SpeechRecognitionManager", "AudioRecord failed to initialize (state=${record.state})")
-                    withContext(Dispatchers.Main) {
-                        onError?.invoke(SpeechRecognizer.ERROR_AUDIO)
-                    }
+                    dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_AUDIO)
                     return@launch
                 }
 
@@ -224,9 +270,7 @@ class SpeechRecognitionManager(
                 record.startRecording()
                 if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     Log.e("SpeechRecognitionManager", "AudioRecord failed to start recording")
-                    withContext(Dispatchers.Main) {
-                        onError?.invoke(SpeechRecognizer.ERROR_AUDIO)
-                    }
+                    dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_AUDIO)
                     return@launch
                 }
 
@@ -234,7 +278,7 @@ class SpeechRecognitionManager(
                 val maxRecordingTimeMs = maxRecordingTimeSeconds.coerceAtLeast(1) * 1000L
                 var lastSoundTime = startTime
 
-                while (isActive && _isRecording.value && (System.currentTimeMillis() - startTime < maxRecordingTimeMs)) {
+                while (isActive && _isRecording.value && activeSessionId.get() == sessionId && (System.currentTimeMillis() - startTime < maxRecordingTimeMs)) {
                     val read = record.read(buffer, 0, buffer.size)
                     if (read > 0) {
                         audioData.write(buffer, 0, read)
@@ -264,12 +308,11 @@ class SpeechRecognitionManager(
                     }
                 }
             } catch (e: CancellationException) {
+                activeSessionId.compareAndSet(sessionId, 0L)
                 throw e
             } catch (e: Exception) {
                 Log.e("SpeechRecognitionManager", "Error during Google Cloud audio recording", e)
-                withContext(Dispatchers.Main) {
-                    onError?.invoke(SpeechRecognizer.ERROR_AUDIO)
-                }
+                dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_AUDIO)
                 return@launch
             } finally {
                 _isRecording.value = false
@@ -289,19 +332,29 @@ class SpeechRecognitionManager(
                 }
             }
 
+            if (!isActive || activeSessionId.get() != sessionId) {
+                return@launch
+            }
+
             if (audioData.size() == 0) {
-                withContext(Dispatchers.Main) {
-                    onError?.invoke(SpeechRecognizer.ERROR_AUDIO)
-                }
+                dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_AUDIO)
                 return@launch
             }
 
             val base64Audio = Base64.encodeToString(audioData.toByteArray(), Base64.NO_WRAP)
-            sendToGoogleCloud(base64Audio, apiKey)
+            sendToGoogleCloud(base64Audio, apiKey, sessionId)
         }
     }
 
-    private suspend fun sendToGoogleCloud(base64Audio: String, apiKey: String) {
+    private suspend fun dispatchErrorIfSessionActive(sessionId: Long, errorCode: Int) {
+        withContext(Dispatchers.Main) {
+            if (activeSessionId.compareAndSet(sessionId, 0L)) {
+                onError?.invoke(errorCode)
+            }
+        }
+    }
+
+    private suspend fun sendToGoogleCloud(base64Audio: String, apiKey: String, sessionId: Long) {
         val url = URL("https://speech.googleapis.com/v1/speech:recognize")
         val requestPayload = speechJson.encodeToString(
             GoogleSpeechRequest(
@@ -347,30 +400,25 @@ class SpeechRecognitionManager(
                 val transcript = parseGoogleSpeechTranscript(result)
                 if (transcript.isNotEmpty()) {
                     withContext(Dispatchers.Main) {
-                        onTextRecognized(capitalizeFirstLetter(transcript))
+                        if (activeSessionId.compareAndSet(sessionId, 0L)) {
+                            onTextRecognized(capitalizeFirstLetter(transcript))
+                        }
                     }
                 } else {
-                    withContext(Dispatchers.Main) {
-                        onError?.invoke(SpeechRecognizer.ERROR_NO_MATCH)
-                    }
+                    dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_NO_MATCH)
                 }
             } else {
-                withContext(Dispatchers.Main) {
-                    onError?.invoke(SpeechRecognizer.ERROR_NETWORK)
-                }
+                dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_NETWORK)
             }
         } catch (e: CancellationException) {
+            activeSessionId.compareAndSet(sessionId, 0L)
             throw e
         } catch (e: SocketTimeoutException) {
             Log.e("SpeechRecognitionManager", "Timeout sending audio to Google Cloud", e)
-            withContext(Dispatchers.Main) {
-                onError?.invoke(SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
-            }
+            dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
         } catch (e: Exception) {
             Log.e("SpeechRecognitionManager", "Error sending to Google Cloud", e)
-            withContext(Dispatchers.Main) {
-                onError?.invoke(SpeechRecognizer.ERROR_NETWORK)
-            }
+            dispatchErrorIfSessionActive(sessionId, SpeechRecognizer.ERROR_NETWORK)
         }
     }
 
@@ -379,6 +427,7 @@ class SpeechRecognitionManager(
     }
 
     fun destroy() {
+        activeSessionId.set(0L)
         _isRecording.value = false
         recordingJob?.cancel()
         recordingJob = null

@@ -1,6 +1,7 @@
 package com.example.voicejournal
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -48,6 +49,7 @@ import com.example.voicejournal.util.ExternalNavigationHelper
 import com.example.voicejournal.util.NotificationHelper
 import com.example.voicejournal.util.ShareExportHelper
 import com.example.voicejournal.util.SpeechRecognitionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
@@ -194,6 +196,8 @@ class MainActivity : ComponentActivity() {
                                 try {
                                     viewModel.importJournal(it)
                                     Toast.makeText(context, "Import successful", Toast.LENGTH_SHORT).show()
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     Toast.makeText(context, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
                                 }
@@ -210,6 +214,8 @@ class MainActivity : ComponentActivity() {
                                 try {
                                     viewModel.exportJournal(it)
                                     Toast.makeText(context, "Export successful", Toast.LENGTH_SHORT).show()
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
                                 }
@@ -296,6 +302,20 @@ class MainActivity : ComponentActivity() {
                                 }
                                 scope.launch { drawerState.close() }
                             },
+                            onAddQuickSettingsTileClicked = {
+                                scope.launch { drawerState.close() }
+                                QuickRecordTileService.requestAddTile(context) { resultCode ->
+                                    val messageRes = when (resultCode) {
+                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> R.string.qs_tile_added
+                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> R.string.qs_tile_already_added
+                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> null
+                                        else -> R.string.qs_tile_add_failed
+                                    }
+                                    if (messageRes != null) {
+                                        Toast.makeText(context, context.getString(messageRes), Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
                             onAddTestDataClicked = {
                                 viewModel.addTestData()
                                 scope.launch { drawerState.close() }
@@ -346,6 +366,8 @@ class MainActivity : ComponentActivity() {
                                                 val json = viewModel.getEntriesForSharingAsJson(selectedEntryIds)
                                                 val uri = ShareExportHelper.writeSharedExportUri(context, json)
                                                 startActivity(ShareExportHelper.createVjFileShareIntent(uri))
+                                            } catch (e: CancellationException) {
+                                                throw e
                                             } catch (_: Exception) {
                                                 Toast.makeText(context, "Export fehlgeschlagen", Toast.LENGTH_SHORT).show()
                                             } finally {
@@ -468,9 +490,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
-        if (intent.action == NotificationHelper.NOTIFICATION_ACTION) {
-            handleNotificationAction()
-        }
         if (intent.hasExtra(EXTRA_ENTRY_ID)) {
             val entryId = intent.getStringExtra(EXTRA_ENTRY_ID)
             if (entryId != null) {
@@ -480,13 +499,6 @@ class MainActivity : ComponentActivity() {
                     // Ignore invalid UUID
                 }
             }
-        }
-    }
-
-    private fun handleNotificationAction() {
-        runOnUiThread {
-            Toast.makeText(this, "Starting speech recognition...", Toast.LENGTH_SHORT).show()
-            startListening()
         }
     }
 

@@ -19,6 +19,7 @@ import com.example.voicejournal.data.resolvedZoneId
 import com.example.voicejournal.di.Injector
 import com.example.voicejournal.util.DateFormatters
 import com.example.voicejournal.util.TimeZoneUtils
+import com.example.voicejournal.util.VoiceCategoryParser
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +39,6 @@ import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -249,93 +249,21 @@ class MainViewModel(
             text: String,
             categories: List<Category>,
             currentCategoryId: Int?
-        ): Pair<Category, String> {
-            val trimmedText = text.trim()
-            val realCategories = categories.filterNot { JournalConstants.isVirtualDeletedCategory(it) }
-            val defaultCat = if (currentCategoryId != null && currentCategoryId > 0) {
-                realCategories.find { it.id == currentCategoryId }
-                    ?: realCategories.firstOrNull()
-                    ?: Category(category = "journal", aliases = "")
-            } else {
-                realCategories.firstOrNull() ?: Category(category = "journal", aliases = "")
-            }
-
-            if (trimmedText.isEmpty()) {
-                return Pair(defaultCat, "")
-            }
-
-            // a) Extrahiere das erste Wort (ignoriere Satzzeichen und beachte Case-Insensitivity)
-            val wordRegex = Regex("^([^\\s\\p{Punct}]+)")
-            val matchResult = wordRegex.find(trimmedText)
-
-            if (matchResult != null) {
-                val firstWord = matchResult.groupValues[1].lowercase(Locale.ROOT)
-
-                // b) Prüfe ob dieses Wort einer echten Kategorie oder deren Aliases entspricht (niemals 'Gelöscht')
-                val matchedCategory = realCategories.find { category ->
-                    val catName = category.category.lowercase(Locale.ROOT)
-                    val aliases = category.aliases.split(',')
-                        .map { it.trim().lowercase(Locale.ROOT) }
-                        .filter { it.isNotEmpty() }
-
-                    firstWord == catName || aliases.contains(firstWord)
-                }
-
-                if (matchedCategory != null) {
-                    // c) Entferne das Trigger-Wort aus dem Text
-                    val removePrefixRegex = Regex("^[^\\s\\p{Punct}]+[\\s\\p{Punct}]*")
-                    var remainingText = trimmedText.replaceFirst(removePrefixRegex, "").trim()
-
-                    // Capitalize the first letter of the remaining text
-                    if (remainingText.isNotEmpty()) {
-                        remainingText = remainingText.replaceFirstChar {
-                            if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
-                        }
-                    }
-
-                    return Pair(matchedCategory, remainingText)
-                }
-            }
-
-            return Pair(defaultCat, trimmedText)
-        }
+        ): Pair<Category, String> = VoiceCategoryParser.parseRecognizedTextForCategory(
+            text = text,
+            categories = categories,
+            currentCategoryId = currentCategoryId
+        )
 
         internal fun parseRecognizedTextForCategory(
             text: String,
             categories: List<Category>,
             currentCategoryName: String
-        ): Pair<Category, String> {
-            val realCategories = categories.filterNot { JournalConstants.isVirtualDeletedCategory(it) }
-            val matchedId = if (
-                currentCategoryName.isNotBlank() &&
-                !JournalConstants.isVirtualDeletedName(currentCategoryName)
-            ) {
-                realCategories.find { it.category == currentCategoryName }?.id
-            } else {
-                null
-            }
-            val effectiveCategories = if (
-                matchedId == null &&
-                currentCategoryName.isNotBlank() &&
-                !JournalConstants.isVirtualDeletedName(currentCategoryName)
-            ) {
-                val synthetic = Category(id = Int.MAX_VALUE, category = currentCategoryName, aliases = "")
-                listOf(synthetic) + realCategories
-            } else {
-                categories
-            }
-            val effectiveId = matchedId ?: effectiveCategories.firstOrNull { it.id == Int.MAX_VALUE }?.id
-            val (chosen, remaining) = parseRecognizedTextForCategory(
-                text = text,
-                categories = effectiveCategories,
-                currentCategoryId = effectiveId
-            )
-            return if (chosen.id == Int.MAX_VALUE) {
-                Pair(chosen.copy(id = 0), remaining)
-            } else {
-                Pair(chosen, remaining)
-            }
-        }
+        ): Pair<Category, String> = VoiceCategoryParser.parseRecognizedTextForCategory(
+            text = text,
+            categories = categories,
+            currentCategoryName = currentCategoryName
+        )
 
         internal fun resolveTargetCategoryIdForEntry(
             entryCategories: List<Category>,
@@ -431,10 +359,10 @@ class MainViewModel(
 
     init {
         viewModelScope.launch {
-            if (!settingsRepository.areDefaultCategoriesAdded()) {
-                addDefaultCategories()
-                settingsRepository.markDefaultCategoriesAdded()
-            }
+            repository.ensureDefaultCategoriesSeeded(
+                areDefaultCategoriesAdded = { settingsRepository.areDefaultCategoriesAdded() },
+                markDefaultCategoriesAdded = { settingsRepository.markDefaultCategoriesAdded() }
+            )
             repository.normalizeCategoryOrderIndicesIfNeeded()
             categories.collect { cats ->
                 val currentId = _selectedCategoryId.value
@@ -450,17 +378,6 @@ class MainViewModel(
                 scrollToEntry(createdEntryId)
             }
         }
-    }
-
-    private suspend fun addDefaultCategories() {
-        val defaultCategories = listOf(
-            Category(category = "journal", aliases = "journal,tagebuch", orderIndex = 0),
-            Category(category = "todo", aliases = "todo,to-do,todoo", orderIndex = 1),
-            Category(category = "kaufen", aliases = "kaufen,einkaufen", orderIndex = 2),
-            Category(category = "baumarkt", aliases = "baumarkt", orderIndex = 3),
-            Category(category = "eloisa", aliases = "eloisa,luisa", orderIndex = 4)
-        )
-        defaultCategories.forEach { repository.insertCategory(it) }
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

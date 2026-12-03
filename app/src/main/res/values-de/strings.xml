@@ -7,6 +7,7 @@
     <string name="title_activity_calendar">Kalender</string>
     <string name="title_activity_search">Suche</string>
     <string name="title_activity_import">Einträge importieren</string>
+    <string name="title_activity_quick_record">Schnellaufnahme</string>
 
     <!-- Navigation & Drawer -->
     <string name="nav_back">Zurück</string>
@@ -18,6 +19,7 @@
     <string name="drawer_import_journal">Tagebuch importieren</string>
     <string name="drawer_export_journal">Tagebuch exportieren</string>
     <string name="drawer_show_notification">Benachrichtigung anzeigen</string>
+    <string name="drawer_add_qs_tile">Schnelleinstellungs-Kachel</string>
     <string name="drawer_show_gps_track">GPS-Route anzeigen</string>
     <string name="drawer_add_test_data">Testdaten einfügen</string>
     <string name="drawer_delete_all_data">Alle Einträge löschen</string>
@@ -69,4 +71,27 @@
     <string name="gps_battery_warning_title">Erhöhter Akkuverbrauch</string>
     <string name="gps_battery_warning_body">Unter 15 Minuten (5–14 Min.) läuft ein dauerhafter Standort-Dienst mit leiser Status-Benachrichtigung. Ab 15 Minuten wechselt die App automatisch in den akkuschonenden Modus.</string>
     <string name="gps_eco_mode_hint">15–60 Min.: Akkuschonender Modus ohne dauerhaften Hintergrunddienst.</string>
+
+    <!-- Quick Settings Tile & Lockscreen Quick Record -->
+    <string name="qs_tile_label">Spracheintrag</string>
+    <string name="qs_tile_subtitle">Eintrag diktieren</string>
+    <string name="qs_tile_added">Kachel zu Schnelleinstellungen hinzugefügt</string>
+    <string name="qs_tile_already_added">Kachel ist bereits vorhanden</string>
+    <string name="qs_tile_add_failed">Kachel konnte nicht hinzugefügt werden</string>
+    <string name="quick_record_listening_title">Ich höre zu…</string>
+    <string name="quick_record_listening_subtitle">Sprich jetzt deinen Eintrag ein</string>
+    <string name="quick_record_processing_title">Eintrag wird gespeichert…</string>
+    <string name="quick_record_saved_title">Eintrag gespeichert</string>
+    <string name="quick_record_saved_locked_subtitle">Sicher im Voice Journal gespeichert</string>
+    <string name="quick_record_saved_category_label">Kategorie: %1$s</string>
+    <string name="quick_record_error_title">Aufnahme fehlgeschlagen</string>
+    <string name="quick_record_error_empty">Kein gesprochener Text erkannt</string>
+    <string name="quick_record_error_generic">Ein unerwarteter Fehler ist aufgetreten</string>
+    <string name="quick_record_permission_title">Mikrofon-Berechtigung erforderlich</string>
+    <string name="quick_record_permission_body">Erlaube den Mikrofonzugriff, um Einträge direkt vom Sperrbildschirm zu diktieren.</string>
+    <string name="quick_record_action_stop">Stopp</string>
+    <string name="quick_record_action_cancel">Abbrechen</string>
+    <string name="quick_record_action_retry">Nochmal</string>
+    <string name="quick_record_action_close">Schließen</string>
+    <string name="quick_record_action_grant_permission">Berechtigung erteilen</string>
 </resources>

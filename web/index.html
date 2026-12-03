@@ -41,7 +41,7 @@
 
         <div class="controls">
             <!--label for="category-select">Kategorie:</label-->
-            <select id="category-select">
+            <select id="category-select" aria-label="Kategorie">
                 <option value="">--Kategorie auswählen--</option>
             </select>
             <button id="new-entry-button" class="primary-button">Neuer Eintrag</button>
@@ -74,7 +74,7 @@
                 <!-- Checkboxen werden hier dynamisch eingefügt -->
             </div>
 
-            <textarea id="edit-content" rows="10"></textarea>
+            <textarea id="edit-content" rows="10" aria-label="Eintragstext"></textarea>
             <div class="modal-actions">
                 <button id="save-button">Speichern</button>
                 <button id="delete-button">Löschen</button>

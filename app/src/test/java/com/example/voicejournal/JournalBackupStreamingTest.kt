@@ -239,9 +239,9 @@ class JournalBackupStreamingTest {
         }
 
         val sourceManager = createManager(sourceEntryDao, sourceCatDao)
-        val exportedBytes = ByteArrayOutputStream().also { out ->
-            // Prepend UTF-8 BOM before exported JSON to verify BOM handling as well
-            out.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+        // Prepend UTF-8 BOM before exported JSON to verify BOM handling as well
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        val exportedBytes = bom + ByteArrayOutputStream().also { out ->
             sourceManager.exportToStream(out)
         }.toByteArray()
 

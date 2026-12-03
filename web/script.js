@@ -298,11 +298,16 @@ function renderEntryContent(container, rawContent, searchQuery = '') {
     const flushBody = () => {
         if (bodyBuffer.length === 0) return;
         const text = bodyBuffer.join('\n');
+        const endsWithEmptyLine = text.length === 0 || text.endsWith('\n');
+        const endsWithBlankLine = bodyBuffer[bodyBuffer.length - 1].trim().length === 0;
         const p = document.createElement('div');
         p.classList.add('entry-paragraph');
         appendHighlightedText(p, text, highlightRegex);
+        if (endsWithEmptyLine) {
+            p.appendChild(document.createElement('br'));
+        }
         container.appendChild(p);
-        lastBodyEndedWithBlankLine = text.length === 0 || text.endsWith('\n');
+        lastBodyEndedWithBlankLine = endsWithBlankLine;
         hasRenderedBlock = true;
         bodyBuffer = [];
     };

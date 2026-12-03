@@ -1,6 +1,7 @@
 package com.example.voicejournal
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -20,6 +21,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.ui.screens.SettingsScreen
 import com.example.voicejournal.ui.theme.VoicejournalTheme
+import com.example.voicejournal.util.NotificationHelper
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -43,6 +45,7 @@ class SettingsActivity : ComponentActivity() {
                 val silenceTimeRequired by viewModel.silenceTimeRequired.collectAsStateWithLifecycle()
                 val truncationLength by viewModel.truncationLength.collectAsStateWithLifecycle()
                 val isDeveloperModeEnabled by viewModel.isDeveloperModeEnabled.collectAsStateWithLifecycle()
+                val isQuickSettingsTileAdded by viewModel.isQuickSettingsTileAdded.collectAsStateWithLifecycle()
                 val mlKitModelUiState by viewModel.mlKitModelUiState.collectAsStateWithLifecycle()
 
                 val ipAddress = remember(isWebServerEnabled) {
@@ -88,6 +91,22 @@ class SettingsActivity : ComponentActivity() {
                     }
                 )
 
+                val notificationPermissions = remember {
+                    arrayOf(
+                        Manifest.permission.POST_NOTIFICATIONS,
+                        Manifest.permission.RECORD_AUDIO
+                    )
+                }
+
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions(),
+                    onResult = { permissionsMap ->
+                        if (permissionsMap.values.all { it }) {
+                            NotificationHelper.showNotification(this)
+                        }
+                    }
+                )
+
                 SettingsScreen(
                     isGpsTrackingEnabled = isGpsTrackingEnabled,
                     isWebServerEnabled = isWebServerEnabled,
@@ -101,6 +120,7 @@ class SettingsActivity : ComponentActivity() {
                     silenceTimeRequired = silenceTimeRequired,
                     truncationLength = truncationLength,
                     isDeveloperModeEnabled = isDeveloperModeEnabled,
+                    isQuickSettingsTileAdded = isQuickSettingsTileAdded,
                     mlKitModelUiState = mlKitModelUiState,
                     onGpsEnableChanged = { enabled ->
                         if (!enabled) {
@@ -142,6 +162,46 @@ class SettingsActivity : ComponentActivity() {
                     onSilenceTimeRequiredChanged = viewModel::saveSilenceTimeRequired,
                     onTruncationLengthChanged = viewModel::saveTruncationLength,
                     onDeveloperModeEnableChanged = viewModel::saveDeveloperModeEnabled,
+                    onShowNotificationClicked = {
+                        val allPermissionsGranted = notificationPermissions.all {
+                            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+                        }
+                        if (allPermissionsGranted) {
+                            NotificationHelper.showNotification(this)
+                        } else {
+                            notificationPermissionLauncher.launch(notificationPermissions)
+                        }
+                    },
+                    onAddQuickSettingsTileClicked = {
+                        QuickRecordTileService.requestAddTile(this) { resultCode ->
+                            when (resultCode) {
+                                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> {
+                                    viewModel.setQuickSettingsTileAdded(true)
+                                    Toast.makeText(
+                                        this,
+                                        getString(R.string.qs_tile_added),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> {
+                                    viewModel.setQuickSettingsTileAdded(true)
+                                    Toast.makeText(
+                                        this,
+                                        getString(R.string.qs_tile_already_added),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> Unit
+                                else -> {
+                                    Toast.makeText(
+                                        this,
+                                        getString(R.string.qs_tile_add_failed),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    },
                     onRefreshMlKitStatus = { viewModel.refreshMlKitModelStatus(force = true) },
                     onDownloadMlKitModel = viewModel::downloadMlKitModel,
                     onBackPressed = { finish() }

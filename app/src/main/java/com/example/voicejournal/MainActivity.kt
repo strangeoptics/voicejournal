@@ -1,7 +1,6 @@
 package com.example.voicejournal
 
 import android.Manifest
-import android.app.StatusBarManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -46,7 +45,6 @@ import com.example.voicejournal.ui.screens.search.SearchActivity
 import com.example.voicejournal.ui.theme.VoicejournalTheme
 import com.example.voicejournal.util.DateFormatters
 import com.example.voicejournal.util.ExternalNavigationHelper
-import com.example.voicejournal.util.NotificationHelper
 import com.example.voicejournal.util.ShareExportHelper
 import com.example.voicejournal.util.SpeechRecognitionManager
 import kotlinx.coroutines.CancellationException
@@ -259,19 +257,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 )
-                val notificationPermissions = arrayOf(
-                    Manifest.permission.POST_NOTIFICATIONS,
-                    Manifest.permission.RECORD_AUDIO
-                )
-                val notificationPermissionLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestMultiplePermissions(),
-                    onResult = { permissionsMap ->
-                        val allGranted = permissionsMap.values.all { it }
-                        if (allGranted) {
-                            NotificationHelper.showNotification(context)
-                        }
-                    }
-                )
 
                 val requestOrStartVoiceRecording = {
                     if (ContextCompat.checkSelfPermission(
@@ -315,33 +300,6 @@ class MainActivity : ComponentActivity() {
                                 scope.launch { drawerState.close() }
                                 val fileName = "journal_${LocalDateTime.now().format(DateFormatters.EXPORT_FILE_TIMESTAMP)}.json"
                                 exportLauncher.launch(fileName)
-                            },
-                            onShowNotificationClicked = {
-                                scope.launch {
-                                    val allPermissionsGranted = notificationPermissions.all {
-                                        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-                                    }
-                                    if (allPermissionsGranted) {
-                                        NotificationHelper.showNotification(context)
-                                    } else {
-                                        notificationPermissionLauncher.launch(notificationPermissions)
-                                    }
-                                }
-                                scope.launch { drawerState.close() }
-                            },
-                            onAddQuickSettingsTileClicked = {
-                                scope.launch { drawerState.close() }
-                                QuickRecordTileService.requestAddTile(context) { resultCode ->
-                                    val messageRes = when (resultCode) {
-                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> R.string.qs_tile_added
-                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> R.string.qs_tile_already_added
-                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> null
-                                        else -> R.string.qs_tile_add_failed
-                                    }
-                                    if (messageRes != null) {
-                                        Toast.makeText(context, context.getString(messageRes), Toast.LENGTH_SHORT).show()
-                                    }
-                                }
                             },
                             onAddTestDataClicked = {
                                 viewModel.addTestData()

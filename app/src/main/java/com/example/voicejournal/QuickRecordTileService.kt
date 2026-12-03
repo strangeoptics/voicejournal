@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.drawable.Icon
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import com.example.voicejournal.di.Injector
 
 /**
  * Quick Settings tile allowing one-tap voice entry dictation—even directly from the lock screen—
@@ -16,11 +17,18 @@ class QuickRecordTileService : TileService() {
 
     override fun onTileAdded() {
         super.onTileAdded()
+        Injector.provideSettingsRepository(applicationContext).setQuickSettingsTileAdded(true)
         updateTileState()
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        Injector.provideSettingsRepository(applicationContext).setQuickSettingsTileAdded(false)
     }
 
     override fun onStartListening() {
         super.onStartListening()
+        Injector.provideSettingsRepository(applicationContext).setQuickSettingsTileAdded(true)
         updateTileState()
     }
 

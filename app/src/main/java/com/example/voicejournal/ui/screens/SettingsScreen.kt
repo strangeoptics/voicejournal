@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +78,7 @@ fun SettingsScreen(
     silenceTimeRequired: Int,
     truncationLength: Int,
     isDeveloperModeEnabled: Boolean,
+    isQuickSettingsTileAdded: Boolean = false,
     mlKitModelUiState: MlKitModelUiState = MlKitModelUiState.Checking,
     onGpsEnableChanged: (Boolean) -> Unit,
     onWebServerEnableChanged: (Boolean) -> Unit,
@@ -87,6 +90,8 @@ fun SettingsScreen(
     onSilenceTimeRequiredChanged: (Int) -> Unit,
     onTruncationLengthChanged: (Int) -> Unit,
     onDeveloperModeEnableChanged: (Boolean) -> Unit,
+    onShowNotificationClicked: () -> Unit = {},
+    onAddQuickSettingsTileClicked: () -> Unit = {},
     onRefreshMlKitStatus: () -> Unit = {},
     onDownloadMlKitModel: () -> Unit = {},
     onBackPressed: () -> Unit
@@ -271,6 +276,41 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(start = 16.dp, top = 4.dp)
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Text(
+                    text = stringResource(R.string.settings_quick_record_section),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onShowNotificationClicked,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Notifications,
+                        contentDescription = null
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.settings_show_notification))
+                }
+                AnimatedVisibility(visible = !isQuickSettingsTileAdded) {
+                    Column {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onAddQuickSettingsTileClicked,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_quick_record_mic),
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.settings_add_qs_tile))
+                        }
                     }
                 }
 
@@ -539,6 +579,7 @@ private fun SettingsScreenIntensiveGpsPreview() {
             silenceTimeRequired = 2000,
             truncationLength = 160,
             isDeveloperModeEnabled = false,
+            isQuickSettingsTileAdded = false,
             onGpsEnableChanged = {},
             onWebServerEnableChanged = {},
             onGpsIntervalChanged = {},
@@ -571,6 +612,7 @@ private fun SettingsScreenEcoGpsPreview() {
             silenceTimeRequired = 2000,
             truncationLength = 160,
             isDeveloperModeEnabled = false,
+            isQuickSettingsTileAdded = true,
             onGpsEnableChanged = {},
             onWebServerEnableChanged = {},
             onGpsIntervalChanged = {},

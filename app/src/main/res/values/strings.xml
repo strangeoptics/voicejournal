@@ -18,8 +18,6 @@
     <string name="drawer_calendar">Calendar</string>
     <string name="drawer_import_journal">Import Journal</string>
     <string name="drawer_export_journal">Export Journal</string>
-    <string name="drawer_show_notification">Show Notification</string>
-    <string name="drawer_add_qs_tile">Add Quick Settings Tile</string>
     <string name="drawer_show_gps_track">Show GPS Track</string>
     <string name="drawer_add_test_data">Add Test Data</string>
     <string name="drawer_delete_all_data">Delete All Data</string>
@@ -73,6 +71,9 @@
     <string name="gps_eco_mode_hint">15–60 min: Battery-saving background mode without persistent service.</string>
 
     <!-- Quick Settings Tile & Lockscreen Quick Record -->
+    <string name="settings_quick_record_section">Quick Record</string>
+    <string name="settings_show_notification">Show notification</string>
+    <string name="settings_add_qs_tile">Add Quick Settings tile</string>
     <string name="qs_tile_label">Voice Entry</string>
     <string name="qs_tile_subtitle">Dictate entry</string>
     <string name="qs_tile_added">Quick Settings tile added</string>

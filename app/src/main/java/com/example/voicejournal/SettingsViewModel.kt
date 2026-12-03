@@ -182,6 +182,7 @@ class SettingsViewModel(
     val silenceTimeRequired: StateFlow<Int> = settingsRepository.silenceTimeRequired
     val truncationLength: StateFlow<Int> = settingsRepository.truncationLength
     val isDeveloperModeEnabled: StateFlow<Boolean> = settingsRepository.isDeveloperModeEnabled
+    val isQuickSettingsTileAdded: StateFlow<Boolean> = settingsRepository.isQuickSettingsTileAdded
 
     private val mlKitModelController = MlKitModelStateController(
         scope = viewModelScope,
@@ -270,6 +271,10 @@ class SettingsViewModel(
 
     fun saveDeveloperModeEnabled(isEnabled: Boolean) {
         settingsRepository.setDeveloperModeEnabled(isEnabled)
+    }
+
+    fun setQuickSettingsTileAdded(added: Boolean) {
+        settingsRepository.setQuickSettingsTileAdded(added)
     }
 }
 

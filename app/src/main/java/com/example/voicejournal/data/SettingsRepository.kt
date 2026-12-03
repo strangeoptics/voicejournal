@@ -31,6 +31,7 @@ class SettingsRepository(
         const val KEY_WEBSERVER_ENABLED = "webserver_enabled"
         const val KEY_DEVELOPER_MODE_ENABLED = "developer_mode_enabled"
         const val KEY_SHOW_CATEGORY_TAGS = "show_category_tags"
+        const val KEY_QS_TILE_ADDED = "qs_tile_added"
 
         const val DEFAULT_GPS_INTERVAL_MINUTES = LocationWorker.MIN_INTERVAL_MINUTES
         const val MIN_GPS_INTERVAL_MINUTES = LocationTrackingService.MIN_SERVICE_INTERVAL_MINUTES
@@ -94,6 +95,11 @@ class SettingsRepository(
     )
     val showCategoryTags: StateFlow<Boolean> = _showCategoryTags.asStateFlow()
 
+    private val _isQuickSettingsTileAdded = MutableStateFlow(
+        sharedPreferences.getBoolean(KEY_QS_TILE_ADDED, false)
+    )
+    val isQuickSettingsTileAdded: StateFlow<Boolean> = _isQuickSettingsTileAdded.asStateFlow()
+
     // Held strongly on the singleton repository so SharedPreferences' WeakHashMap never drops it
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         when (key) {
@@ -125,6 +131,9 @@ class SettingsRepository(
             }
             KEY_SHOW_CATEGORY_TAGS -> {
                 _showCategoryTags.value = prefs.getBoolean(key, true)
+            }
+            KEY_QS_TILE_ADDED -> {
+                _isQuickSettingsTileAdded.value = prefs.getBoolean(key, false)
             }
         }
     }
@@ -197,5 +206,16 @@ class SettingsRepository(
         val newValue = !_showCategoryTags.value
         _showCategoryTags.value = newValue
         sharedPreferences.edit { putBoolean(KEY_SHOW_CATEGORY_TAGS, newValue) }
+    }
+
+    fun setQuickSettingsTileAdded(added: Boolean) {
+        if (_isQuickSettingsTileAdded.value == added &&
+            sharedPreferences.contains(KEY_QS_TILE_ADDED) &&
+            sharedPreferences.getBoolean(KEY_QS_TILE_ADDED, false) == added
+        ) {
+            return
+        }
+        _isQuickSettingsTileAdded.value = added
+        sharedPreferences.edit { putBoolean(KEY_QS_TILE_ADDED, added) }
     }
 }

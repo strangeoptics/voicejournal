@@ -20,13 +20,13 @@ Es stehen dafür zwei Zugangswege bereit, die beide dasselbe geschützte Aufnahm
 ### Einrichtung
 
 #### A) Schnelleinstellungs-Kachel hinzufügen (empfohlen)
-1. **Voice Journal** öffnen und das Navigationsmenü (oben links) aufklappen.
-2. Auf **„Schnelleinstellungs-Kachel“** (*Add Quick Settings Tile*) tippen.
-3. Im erscheinenden Android-Systemdialog das Hinzufügen der Kachel **„Spracheintrag“** (*Voice Entry*) bestätigen.
+1. **Voice Journal** öffnen und über das Navigationsmenü (oben links) die **Einstellungen** öffnen.
+2. Im Abschnitt **„Schnellaufnahme“** auf **„Schnelleinstellungs-Kachel hinzufügen“** (*Add Quick Settings tile*) tippen.
+3. Im erscheinenden Android-Systemdialog das Hinzufügen der Kachel **„Spracheintrag“** (*Voice Entry*) bestätigen. Sobald die Kachel hinzugefügt wurde, wird der Button in den Einstellungen automatisch ausgeblendet (und erscheint wieder, falls die Kachel später entfernt wird).
 4. *(Alternativ manuell)*: Die Android-Schnelleinstellungen ganz herunterziehen, auf das Bearbeiten-Symbol tippen und die Kachel **„Spracheintrag“** in den aktiven Bereich ziehen.
 
 #### B) Dauerhafte Benachrichtigung aktivieren (optional)
-1. Im Navigationsmenü auf **„Benachrichtigung anzeigen“** (*Show Notification*) tippen.
+1. In den **Einstellungen** im Abschnitt **„Schnellaufnahme“** auf **„Benachrichtigung anzeigen“** (*Show notification*) tippen.
 2. Falls abgefragt, Benachrichtigungs- und Mikrofonberechtigung zulassen.
 3. Die Benachrichtigung bleibt auch nach dem Antippen sichtbar und ist auf dem Sperrbildschirm öffentlich sichtbar, sodass **„Start Listening“** direkt angetippt werden kann.
 
@@ -92,7 +92,7 @@ flowchart TD
 
 | Datei | Aufgabe |
 | --- | --- |
-| [`QuickRecordTileService.kt`](../app/src/main/java/com/example/voicejournal/QuickRecordTileService.kt) | Android `TileService` für die Schnelleinstellungen (`onTileAdded`, `onStartListening`, `onClick`) inkl. Companion-Helfer `requestAddTile(...)` über `StatusBarManager.requestAddTileService`. |
+| [`QuickRecordTileService.kt`](../app/src/main/java/com/example/voicejournal/QuickRecordTileService.kt) | Android `TileService` für die Schnelleinstellungen (`onTileAdded`, `onTileRemoved`, `onStartListening`, `onClick`) inkl. Companion-Helfer `requestAddTile(...)` über `StatusBarManager.requestAddTileService` und automatischer Status-Synchronisation in `SettingsRepository`. |
 | [`QuickRecordActivity.kt`](../app/src/main/java/com/example/voicejournal/QuickRecordActivity.kt) | Isolierte Compose-Overlay-Activity (`QuickRecordScreen`, `PulsingMicIndicator`), Sperrbildschirm-Flags, Berechtigungs- & Lebenszyklussteuerung sowie Compose-Previews. |
 | [`QuickRecordViewModel.kt`](../app/src/main/java/com/example/voicejournal/QuickRecordViewModel.kt) | MVVM-Zustandsverwaltung (`QuickRecordUiState`), `QuickRecordEntryStore`-Abstraktion für reine JVM-Tests, `NonCancellable`-Persistierung und `QuickRecordViewModelFactory` über `Injector`. |
 | [`VoiceCategoryParser.kt`](../app/src/main/java/com/example/voicejournal/util/VoiceCategoryParser.kt) | Gemeinsamer reiner Kotlin-Parser für die Erstwort-/Alias-Kategorisierung (genutzt von `MainViewModel` und `QuickRecordViewModel`, schließt virtuelle Kategorie `Gelöscht` ID `-1` aus). |
@@ -102,7 +102,7 @@ flowchart TD
 | [`PendingSpeechQueueStore.kt`](../app/src/main/java/com/example/voicejournal/data/PendingSpeechQueueStore.kt) | Dateibasierter Offline-Zwischenspeicher (`FilePendingSpeechQueueStore` in `noBackupFilesDir/pending_cloud_speech`) mit `WavAudioCodec` (16-Bit-Mono-WAV) und atomaren JSON-Metadaten (Zeitstempel, Zeitzone, Sprache, Zielkategorie/-eintrag). |
 | [`PendingSpeechProcessor.kt`](../app/src/main/java/com/example/voicejournal/worker/PendingSpeechProcessor.kt) & [`PendingSpeechRetryWorker.kt`](../app/src/main/java/com/example/voicejournal/worker/PendingSpeechRetryWorker.kt) | `WorkManager`-Retry-Worker (`NetworkType.CONNECTED`, exponentielles Backoff) und Mutex-gesicherter `PendingSpeechProcessor` zum chronologischen Nach-Transkribieren und Speichern mit ursprünglichem Aufnahme-Zeitstempel und Zeitzone. |
 | [`JournalRepository.kt`](../app/src/main/java/com/example/voicejournal/data/JournalRepository.kt) | Stellt `ensureDefaultCategoriesSeeded(...)`, `getRealCategoriesList()`, `insert(...)` und `notifyEntryCreated(...)` bereit. |
-| [`AppDrawer.kt`](../app/src/main/java/com/example/voicejournal/ui/components/AppDrawer.kt) & [`MainActivity.kt`](../app/src/main/java/com/example/voicejournal/MainActivity.kt) | Menüeintrag `drawer_add_qs_tile` im Navigation Drawer inkl. Auswertung der `StatusBarManager`-Rückgabecodes per Toast. |
+| [`SettingsScreen.kt`](../app/src/main/java/com/example/voicejournal/ui/screens/SettingsScreen.kt) & [`SettingsActivity.kt`](../app/src/main/java/com/example/voicejournal/SettingsActivity.kt) | Abschnitt „Schnellaufnahme“ in den Einstellungen für die dauerhafte Benachrichtigung (`settings_show_notification`) sowie den dynamisch ausgeblendeten Button `settings_add_qs_tile` inkl. Auswertung der `StatusBarManager`-Rückgabecodes per Toast. |
 | [`AndroidManifest.xml`](../app/src/main/AndroidManifest.xml) | Deklaration von `QuickRecordActivity` (Lockscreen- & Task-Isolation) und `QuickRecordTileService` (`BIND_QUICK_SETTINGS_TILE`). |
 | [`themes.xml`](../app/src/main/res/values/themes.xml) | Transluzentes Overlay-Theme `Theme.Voicejournal.QuickRecord` (`windowIsTranslucent = true`, transparenter Hintergrund). |
 | [`ic_quick_record_mic.xml`](../app/src/main/res/drawable/ic_quick_record_mic.xml) | Einfarbig weißes 24×24dp Material-Symbol (`mic`) für Kachel, Benachrichtigung, Drawer und Aufnahme-UI. |

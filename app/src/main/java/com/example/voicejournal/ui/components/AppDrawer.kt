@@ -11,7 +11,6 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Upload
@@ -21,7 +20,6 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.voicejournal.R
@@ -35,8 +33,6 @@ fun AppDrawer(
     onSearchClicked: () -> Unit,
     onImportJournalClicked: () -> Unit,
     onExportJournalClicked: () -> Unit,
-    onShowNotificationClicked: () -> Unit,
-    onAddQuickSettingsTileClicked: () -> Unit,
     onAddTestDataClicked: () -> Unit,
     onShowGpsTrackClicked: () -> Unit,
     onDeleteAllClicked: () -> Unit
@@ -83,25 +79,6 @@ fun AppDrawer(
                 label = { Text(stringResource(R.string.drawer_export_journal)) },
                 selected = false,
                 onClick = onExportJournalClicked,
-                modifier = Modifier.padding(12.dp)
-            )
-            NavigationDrawerItem(
-                icon = { Icon(Icons.Filled.Notifications, contentDescription = stringResource(R.string.drawer_show_notification)) },
-                label = { Text(stringResource(R.string.drawer_show_notification)) },
-                selected = false,
-                onClick = onShowNotificationClicked,
-                modifier = Modifier.padding(12.dp)
-            )
-            NavigationDrawerItem(
-                icon = {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_quick_record_mic),
-                        contentDescription = stringResource(R.string.drawer_add_qs_tile)
-                    )
-                },
-                label = { Text(stringResource(R.string.drawer_add_qs_tile)) },
-                selected = false,
-                onClick = onAddQuickSettingsTileClicked,
                 modifier = Modifier.padding(12.dp)
             )
             if (isDeveloperModeEnabled) {

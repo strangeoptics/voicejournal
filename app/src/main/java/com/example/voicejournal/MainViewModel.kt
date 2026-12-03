@@ -233,7 +233,8 @@ class MainViewModel(
     private val settingsRepository: SettingsRepository,
     private val pendingSpeechQueue: PendingSpeechQueue? = null,
     private val pendingSpeechProcessor: PendingSpeechProcessor? = null,
-    private val schedulePendingSpeechRetry: (replaceExisting: Boolean) -> Unit = {}
+    private val schedulePendingSpeechRetry: (replaceExisting: Boolean) -> Unit = {},
+    private val resolveSpeechErrorMessage: (Int) -> String = SpeechRecognitionManager::errorMessageForCode
 ) : ViewModel() {
 
     private data class PagerAnchor(
@@ -688,7 +689,7 @@ class MainViewModel(
         if (queue == null) {
             _speechQueueFeedbackEvents.tryEmit(
                 SpeechQueueFeedback.QueueError(
-                    SpeechRecognitionManager.errorMessageForCode(capturedAudio.errorCode)
+                    resolveSpeechErrorMessage(capturedAudio.errorCode)
                 )
             )
             return
@@ -742,7 +743,7 @@ class MainViewModel(
             } catch (e: Exception) {
                 _speechQueueFeedbackEvents.tryEmit(
                     SpeechQueueFeedback.QueueError(
-                        e.localizedMessage ?: SpeechRecognitionManager.errorMessageForCode(capturedAudio.errorCode)
+                        e.localizedMessage ?: resolveSpeechErrorMessage(capturedAudio.errorCode)
                     )
                 )
             }
@@ -801,6 +802,9 @@ class MainViewModelFactory(private val context: Context) : ViewModelProvider.Fac
                 pendingSpeechProcessor = Injector.providePendingSpeechProcessor(appContext),
                 schedulePendingSpeechRetry = { replaceExisting ->
                     PendingSpeechRetryWorker.enqueue(appContext, replaceExisting = replaceExisting)
+                },
+                resolveSpeechErrorMessage = { code ->
+                    SpeechRecognitionManager.errorMessageForCode(appContext, code)
                 }
             ) as T
         }

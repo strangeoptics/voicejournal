@@ -603,8 +603,63 @@ class MlKitGenAiSpeechTest {
     }
 
     @Test
-    fun errorMessageForCode_providesHelpfulMessagesForMlKitErrorCodes() {
+    fun runMlKitRecognitionSession_activeAudioLevelDefersSilenceCutoffUntilQuiet() = runBlocking {
+        val events = Channel<MlKitRecognitionEvent>(Channel.UNLIMITED)
+        val stopCalled = AtomicBoolean(false)
+        val fakeClient = FakeMlKitClient(
+            statusProvider = { MlKitModelStatus.AVAILABLE },
+            sessionFactory = {
+                FakeMlKitSession(
+                    events = events.receiveAsFlow(),
+                    onStop = {
+                        stopCalled.set(true)
+                        events.trySend(MlKitRecognitionEvent.Completed)
+                    }
+                )
+            }
+        )
+
+        val stopSignal = CompletableDeferred<Unit>()
+        val producer = launch {
+            events.send(MlKitRecognitionEvent.FinalText("erster teil"))
+            // Keep speaking (AudioLevel above threshold) for 750ms > silenceTimeRequiredMs (500ms)
+            // without emitting text yet -> silence watchdog MUST NOT stop early!
+            repeat(5) {
+                delay(150.milliseconds)
+                events.send(MlKitRecognitionEvent.AudioLevel(60))
+            }
+            assertFalse("Active speech audio level should defer silence cutoff", stopCalled.get())
+            events.send(MlKitRecognitionEvent.FinalText("zweiter teil."))
+            // Drop to quiet background noise below threshold -> silence watchdog should now stop
+            events.send(MlKitRecognitionEvent.AudioLevel(5))
+        }
+
+        val outcome = runMlKitRecognitionSession(
+            client = fakeClient,
+            locale = Locale.GERMANY,
+            maxRecordingTimeMs = 10_000L,
+            silenceTimeRequiredMs = 500L,
+            stopSignal = stopSignal,
+            onRecordingStopped = {},
+            silencePollIntervalMs = 50L
+        )
+        producer.join()
+
+        assertEquals(MlKitSessionOutcome.Success("Erster teil zweiter teil."), outcome)
+        assertTrue(stopCalled.get())
+    }
+
+    @Test
+    fun errorMessageResForCode_mapsAllKnownErrorsToDistinctResources() {
         val codes = listOf(
+            SpeechRecognizer.ERROR_AUDIO,
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+            SpeechRecognizer.ERROR_NO_MATCH,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            SpeechRecognizer.ERROR_SERVER,
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
             SpeechRecognitionManager.ERROR_MLKIT_UNAVAILABLE,
             SpeechRecognitionManager.ERROR_MLKIT_DOWNLOAD_FAILED,
             SpeechRecognitionManager.ERROR_MLKIT_DOWNLOADING,
@@ -616,10 +671,24 @@ class MlKitGenAiSpeechTest {
             SpeechRecognitionManager.ERROR_MLKIT_CANCELLED,
             SpeechRecognitionManager.ERROR_MLKIT_GENERIC
         )
-        codes.forEach { code ->
-            val msg = SpeechRecognitionManager.errorMessageForCode(code)
-            assertTrue("Expected specific message for $code, got: $msg", !msg.startsWith("An unknown error"))
+        val resIds = codes.map { code ->
+            val resId = SpeechRecognitionManager.errorMessageResForCode(code)
+            assertTrue(
+                "Expected specific string resource for $code",
+                resId != R.string.speech_error_unknown
+            )
+            val fallbackMsg = SpeechRecognitionManager.errorMessageForCode(code)
+            assertTrue(
+                "Expected specific fallback message for $code, got: $fallbackMsg",
+                !fallbackMsg.startsWith("An unknown error")
+            )
+            resId
         }
+        assertEquals(codes.size, resIds.toSet().size)
+        assertEquals(
+            R.string.speech_error_unknown,
+            SpeechRecognitionManager.errorMessageResForCode(9999)
+        )
     }
 
     private class FakeMlKitClient(

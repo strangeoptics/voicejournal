@@ -108,4 +108,25 @@
     <string name="speech_queue_retry_still_offline">Still offline – will retry automatically when connected</string>
     <string name="speech_queue_retry_missing_api_key">Google Cloud API key missing in settings</string>
     <string name="speech_queue_retry_failed">Transcription failed – check API key in settings</string>
+
+    <!-- Speech Recognition Errors -->
+    <string name="speech_error_audio">Audio recording error</string>
+    <string name="speech_error_insufficient_permissions">Insufficient microphone permissions</string>
+    <string name="speech_error_network">Network error or invalid API key</string>
+    <string name="speech_error_network_timeout">Network timeout</string>
+    <string name="speech_error_no_match">No speech was recognized</string>
+    <string name="speech_error_recognizer_busy">Speech recognizer is busy</string>
+    <string name="speech_error_server">Server error</string>
+    <string name="speech_error_speech_timeout">No speech input</string>
+    <string name="speech_error_mlkit_unavailable">ML Kit GenAI is not available on this device</string>
+    <string name="speech_error_mlkit_download_failed">Offline speech model could not be downloaded (please download via Wi-Fi in Settings)</string>
+    <string name="speech_error_mlkit_downloading">Offline speech model is currently downloading</string>
+    <string name="speech_error_mlkit_busy">ML Kit GenAI is currently busy, please wait a moment</string>
+    <string name="speech_error_mlkit_disk_space">Not enough storage space for the offline speech model</string>
+    <string name="speech_error_mlkit_system_update">Please update Android AICore / system components</string>
+    <string name="speech_error_mlkit_quota_exceeded">ML Kit GenAI battery quota temporarily reached</string>
+    <string name="speech_error_mlkit_background_blocked">ML Kit GenAI is only available in the foreground</string>
+    <string name="speech_error_mlkit_cancelled">Speech recognition cancelled</string>
+    <string name="speech_error_mlkit_generic">ML Kit GenAI speech recognition error</string>
+    <string name="speech_error_unknown">An unknown error occurred (%1$d)</string>
 </resources>

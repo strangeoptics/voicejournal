@@ -84,14 +84,16 @@ class QuickRecordViewModel internal constructor(
     private val entryStore: QuickRecordEntryStore,
     private val speechConfigProvider: () -> QuickRecordSpeechConfig,
     private val pendingSpeechQueue: PendingSpeechQueue? = null,
-    private val scheduleRetryWork: () -> Unit = {}
+    private val scheduleRetryWork: () -> Unit = {},
+    private val resolveSpeechErrorMessage: (Int) -> String = SpeechRecognitionManager::errorMessageForCode
 ) : ViewModel() {
 
     constructor(
         repository: JournalRepository,
         settingsRepository: SettingsRepository,
         pendingSpeechQueue: PendingSpeechQueue? = null,
-        scheduleRetryWork: () -> Unit = {}
+        scheduleRetryWork: () -> Unit = {},
+        resolveSpeechErrorMessage: (Int) -> String = SpeechRecognitionManager::errorMessageForCode
     ) : this(
         entryStore = RepositoryQuickRecordEntryStore(repository, settingsRepository),
         speechConfigProvider = {
@@ -104,7 +106,8 @@ class QuickRecordViewModel internal constructor(
             )
         },
         pendingSpeechQueue = pendingSpeechQueue,
-        scheduleRetryWork = scheduleRetryWork
+        scheduleRetryWork = scheduleRetryWork,
+        resolveSpeechErrorMessage = resolveSpeechErrorMessage
     )
 
     private val activePersistenceCount = AtomicInteger(0)
@@ -159,7 +162,7 @@ class QuickRecordViewModel internal constructor(
     ): QuickRecordUiState {
         val queue = pendingSpeechQueue ?: run {
             val errorState = QuickRecordUiState.Error(
-                message = SpeechRecognitionManager.errorMessageForCode(capturedAudio.errorCode)
+                message = resolveSpeechErrorMessage(capturedAudio.errorCode)
             )
             _uiState.value = errorState
             return errorState
@@ -189,7 +192,7 @@ class QuickRecordViewModel internal constructor(
         } catch (e: Exception) {
             val errorState = QuickRecordUiState.Error(
                 message = e.localizedMessage
-                    ?: SpeechRecognitionManager.errorMessageForCode(capturedAudio.errorCode)
+                    ?: resolveSpeechErrorMessage(capturedAudio.errorCode)
             )
             _uiState.value = errorState
             errorState
@@ -256,7 +259,10 @@ class QuickRecordViewModelFactory(private val context: Context) : ViewModelProvi
                 repository = Injector.provideJournalRepository(appContext),
                 settingsRepository = Injector.provideSettingsRepository(appContext),
                 pendingSpeechQueue = Injector.providePendingSpeechQueue(appContext),
-                scheduleRetryWork = { PendingSpeechRetryWorker.enqueue(appContext) }
+                scheduleRetryWork = { PendingSpeechRetryWorker.enqueue(appContext) },
+                resolveSpeechErrorMessage = { code ->
+                    SpeechRecognitionManager.errorMessageForCode(appContext, code)
+                }
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")

@@ -116,7 +116,7 @@ class EditEntryActivity : ComponentActivity() {
                     if (!isFinishing && !isDestroyed) {
                         Toast.makeText(
                             this,
-                            SpeechRecognitionManager.errorMessageForCode(error),
+                            SpeechRecognitionManager.errorMessageForCode(this, error),
                             Toast.LENGTH_LONG
                         ).show()
                     }

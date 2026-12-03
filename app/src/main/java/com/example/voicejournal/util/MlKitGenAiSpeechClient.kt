@@ -90,6 +90,8 @@ internal fun combineMlKitTranscript(
     return parts.joinToString(" ").trim()
 }
 
+internal const val DEFAULT_ACTIVE_SPEECH_AUDIO_LEVEL_THRESHOLD = 0.25f
+
 internal fun normalizeMlKitAudioLevel(level: Int): Float =
     (level.coerceIn(0, 100) / 100f)
 
@@ -105,7 +107,8 @@ internal suspend fun runMlKitRecognitionSession(
     clockMs: () -> Long = System::currentTimeMillis,
     silencePollIntervalMs: Long = 100L,
     stopFlushTimeoutMs: Long = 5_000L,
-    cleanupStopTimeoutMs: Long = 2_000L
+    cleanupStopTimeoutMs: Long = 2_000L,
+    activeSpeechAudioLevelThreshold: Float = DEFAULT_ACTIVE_SPEECH_AUDIO_LEVEL_THRESHOLD
 ): MlKitSessionOutcome {
     when (client.checkStatus(locale)) {
         MlKitModelStatus.UNAVAILABLE -> {
@@ -198,7 +201,13 @@ internal suspend fun runMlKitRecognitionSession(
                             true
                         }
                         is MlKitRecognitionEvent.AudioLevel -> {
-                            onAudioLevelChanged(normalizeMlKitAudioLevel(event.level))
+                            val normalizedLevel = normalizeMlKitAudioLevel(event.level)
+                            onAudioLevelChanged(normalizedLevel)
+                            if (hasReceivedSpeech.get() &&
+                                normalizedLevel >= activeSpeechAudioLevelThreshold
+                            ) {
+                                lastSpeechActivityMs.set(clockMs())
+                            }
                             true
                         }
                         MlKitRecognitionEvent.Completed -> false

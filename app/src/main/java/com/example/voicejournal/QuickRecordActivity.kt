@@ -120,7 +120,7 @@ class QuickRecordActivity : ComponentActivity() {
                 runOnUiThread {
                     if (!isCancelled && !isFinishing && !isDestroyed) {
                         viewModel.onRecognitionError(
-                            SpeechRecognitionManager.errorMessageForCode(errorCode)
+                            SpeechRecognitionManager.errorMessageForCode(this, errorCode)
                         )
                     }
                 }

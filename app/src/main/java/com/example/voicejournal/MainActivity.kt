@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
             onError = { error ->
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        val errorMessage = SpeechRecognitionManager.errorMessageForCode(error)
+                        val errorMessage = SpeechRecognitionManager.errorMessageForCode(this, error)
                         Toast.makeText(this, errorMessage, Toast.LENGTH_LONG).show()
                     }
                 }

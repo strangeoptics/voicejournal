@@ -108,4 +108,25 @@
     <string name="speech_queue_retry_still_offline">Weiterhin offline – automatischer Versuch bei Verbindung</string>
     <string name="speech_queue_retry_missing_api_key">Google-Cloud-API-Key fehlt in den Einstellungen</string>
     <string name="speech_queue_retry_failed">Transkription fehlgeschlagen – bitte API-Key in den Einstellungen prüfen</string>
+
+    <!-- Speech Recognition Errors -->
+    <string name="speech_error_audio">Audio-Aufnahmefehler</string>
+    <string name="speech_error_insufficient_permissions">Mikrofon-Berechtigung fehlt</string>
+    <string name="speech_error_network">Netzwerkfehler oder ungültiger API-Key</string>
+    <string name="speech_error_network_timeout">Netzwerk-Zeitüberschreitung</string>
+    <string name="speech_error_no_match">Keine Sprache erkannt</string>
+    <string name="speech_error_recognizer_busy">Spracherkennung ist gerade ausgelastet</string>
+    <string name="speech_error_server">Serverfehler</string>
+    <string name="speech_error_speech_timeout">Keine Spracheingabe erkannt</string>
+    <string name="speech_error_mlkit_unavailable">ML Kit GenAI ist auf diesem Gerät nicht verfügbar</string>
+    <string name="speech_error_mlkit_download_failed">Offline-Sprachmodell konnte nicht geladen werden (bitte in den Einstellungen mit WLAN laden)</string>
+    <string name="speech_error_mlkit_downloading">Offline-Sprachmodell wird gerade heruntergeladen</string>
+    <string name="speech_error_mlkit_busy">ML Kit GenAI ist gerade ausgelastet, bitte kurz warten</string>
+    <string name="speech_error_mlkit_disk_space">Nicht genügend Speicherplatz für das Offline-Sprachmodell</string>
+    <string name="speech_error_mlkit_system_update">Bitte Android AICore / System-Update aktualisieren</string>
+    <string name="speech_error_mlkit_quota_exceeded">ML Kit GenAI Akkulimit vorübergehend erreicht</string>
+    <string name="speech_error_mlkit_background_blocked">ML Kit GenAI ist nur im Vordergrund verfügbar</string>
+    <string name="speech_error_mlkit_cancelled">Spracherkennung abgebrochen</string>
+    <string name="speech_error_mlkit_generic">Fehler bei ML Kit GenAI Spracherkennung</string>
+    <string name="speech_error_unknown">Ein unbekannter Fehler ist aufgetreten (%1$d)</string>
 </resources>

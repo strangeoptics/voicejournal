@@ -12,6 +12,7 @@ import com.example.voicejournal.data.stopLocalDateTime
 import com.example.voicejournal.di.Injector
 import com.example.voicejournal.ui.components.Appointment
 import com.example.voicejournal.ui.components.startOfWeek
+import com.example.voicejournal.util.EntryMarkupFormatter
 import com.example.voicejournal.util.TimeZoneUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -156,12 +157,10 @@ class CalendarViewModel(
                     } ?: DEFAULT_APPOINTMENT_COLOR
 
                 val trimmedContent = entry.content.trim()
-                val displayTitle = trimmedContent
-                    .lineSequence()
-                    .firstOrNull { it.isNotBlank() }
-                    ?.trim()
-                    ?.take(MAX_CALENDAR_TITLE_LENGTH)
-                    ?: ""
+                val displayTitle = EntryMarkupFormatter.extractPlainTitle(
+                    content = trimmedContent,
+                    maxLength = MAX_CALENDAR_TITLE_LENGTH
+                )
 
                 Appointment(
                     id = entry.id.toString(),

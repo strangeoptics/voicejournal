@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.voicejournal.R
 import com.example.voicejournal.ui.theme.VoicejournalTheme
 import com.example.voicejournal.util.DateFormatters
+import com.example.voicejournal.util.EntryMarkupFormatter
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
@@ -306,7 +307,8 @@ private fun DayPreviewEntryItem(
 
     val timeLabel = remember(appointment) { formatAppointmentPreviewTime(appointment) }
     val bodyText = remember(appointment) {
-        appointment.fullText.ifBlank { appointment.title }.ifBlank { timeLabel }
+        val rawText = appointment.fullText.ifBlank { appointment.title }.ifBlank { timeLabel }
+        EntryMarkupFormatter.formatAnnotated(rawText)
     }
 
     Column(

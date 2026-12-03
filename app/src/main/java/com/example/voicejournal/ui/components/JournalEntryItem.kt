@@ -159,6 +159,7 @@ fun JournalEntryItem(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        val headingStyles = rememberEntryHeadingStyles()
                         if (isLineDeleteInteractive && lines.size > 1) {
                             Column(
                                 modifier = Modifier
@@ -166,8 +167,9 @@ fun JournalEntryItem(
                                     .padding(top = 2.dp, end = 8.dp)
                             ) {
                                 lines.forEachIndexed { lineIndex, lineText ->
-                                    Text(
-                                        text = lineText,
+                                    EntryFormattedLineText(
+                                        lineText = lineText,
+                                        headingStyles = headingStyles,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(4.dp))
@@ -181,8 +183,9 @@ fun JournalEntryItem(
                                 }
                             }
                         } else {
-                            Text(
-                                text = textToShow,
+                            EntryFormattedText(
+                                content = textToShow,
+                                headingStyles = headingStyles,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(top = 4.dp, end = 8.dp)

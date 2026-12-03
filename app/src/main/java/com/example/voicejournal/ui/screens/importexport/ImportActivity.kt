@@ -32,6 +32,7 @@ import com.example.voicejournal.data.JournalConstants
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.resolvedZoneId
 import com.example.voicejournal.ui.theme.VoicejournalTheme
+import com.example.voicejournal.util.EntryMarkupFormatter
 import com.example.voicejournal.util.TimeZoneUtils
 
 class ImportActivity : ComponentActivity() {
@@ -313,8 +314,11 @@ fun SwipeableEntryItem(
 
                 Text(text = dateText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.height(4.dp))
+                val formattedContent = remember(entry.content) {
+                    EntryMarkupFormatter.formatAnnotated(entry.content)
+                }
                 Text(
-                    text = entry.content,
+                    text = formattedContent,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium

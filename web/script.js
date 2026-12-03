@@ -171,6 +171,106 @@ function parseDateTimeLocalInZone(localStr, zoneId) {
     return utcGuess - offset2;
 }
 
+/**
+ * Parses a single line of entry content for `# ` (H1), `## ` (H2), or `+ ` / `- ` / `* ` bullet markup.
+ * @param {string} rawLine
+ * @returns {{ type: 'body' | 'h1' | 'h2' | 'bullet', text: string, indentLevel: number }}
+ */
+function parseEntryMarkupLine(rawLine) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    const h2Match = /^##[ \t]+(.*)$/.exec(line);
+    if (h2Match && h2Match[1].trim().length > 0) {
+        return { type: 'h2', text: h2Match[1], indentLevel: 0 };
+    }
+    const h1Match = /^#[ \t]+(.*)$/.exec(line);
+    if (h1Match && h1Match[1].trim().length > 0) {
+        return { type: 'h1', text: h1Match[1], indentLevel: 0 };
+    }
+    const bulletMatch = /^([ \t]*)[+\-*][ \t]+(.*)$/.exec(line);
+    if (bulletMatch && bulletMatch[2].trim().length > 0) {
+        let indentSpaces = 0;
+        for (const ch of bulletMatch[1]) {
+            indentSpaces += ch === '\t' ? 2 : 1;
+        }
+        const indentLevel = Math.min(2, Math.floor(indentSpaces / 2));
+        return { type: 'bullet', text: bulletMatch[2], indentLevel };
+    }
+    return { type: 'body', text: line, indentLevel: 0 };
+}
+
+/**
+ * Renders entry content into a container element, converting `# ` / `## ` headings
+ * and `+ ` / `- ` / `* ` lists into semantic elements while keeping all text safely escaped via textContent.
+ * @param {HTMLElement} container
+ * @param {string} rawContent
+ */
+function renderEntryContent(container, rawContent) {
+    container.textContent = '';
+    const lines = rawContent.split('\n');
+    /** @type {string[]} */
+    let bodyBuffer = [];
+    /** @type {Array<{ text: string, indentLevel: number }>} */
+    let bulletBuffer = [];
+    let hasRenderedBlock = false;
+    let lastBodyEndedWithBlankLine = false;
+
+    const flushBody = () => {
+        if (bodyBuffer.length === 0) return;
+        const text = bodyBuffer.join('\n');
+        const p = document.createElement('div');
+        p.classList.add('entry-paragraph');
+        p.textContent = text;
+        container.appendChild(p);
+        lastBodyEndedWithBlankLine = text.length === 0 || text.endsWith('\n');
+        hasRenderedBlock = true;
+        bodyBuffer = [];
+    };
+
+    const flushBullets = () => {
+        if (bulletBuffer.length === 0) return;
+        const ul = document.createElement('ul');
+        ul.classList.add('entry-list');
+        for (const item of bulletBuffer) {
+            const li = document.createElement('li');
+            li.classList.add('entry-list-item', `entry-list-indent-${item.indentLevel}`);
+            li.textContent = item.text;
+            ul.appendChild(li);
+        }
+        container.appendChild(ul);
+        hasRenderedBlock = true;
+        lastBodyEndedWithBlankLine = false;
+        bulletBuffer = [];
+    };
+
+    for (const rawLine of lines) {
+        const parsed = parseEntryMarkupLine(rawLine);
+        if (parsed.type === 'h1' || parsed.type === 'h2') {
+            flushBody();
+            flushBullets();
+            const level = parsed.type === 'h1' ? 1 : 2;
+            const headingEl = document.createElement('div');
+            headingEl.classList.add('entry-heading', `entry-heading-${level}`);
+            headingEl.setAttribute('role', 'heading');
+            headingEl.setAttribute('aria-level', String(level));
+            if (hasRenderedBlock && !lastBodyEndedWithBlankLine) {
+                headingEl.classList.add('entry-heading-spaced');
+            }
+            headingEl.textContent = parsed.text;
+            container.appendChild(headingEl);
+            hasRenderedBlock = true;
+            lastBodyEndedWithBlankLine = false;
+        } else if (parsed.type === 'bullet') {
+            flushBody();
+            bulletBuffer.push({ text: parsed.text, indentLevel: parsed.indentLevel });
+        } else {
+            flushBullets();
+            bodyBuffer.push(parsed.text);
+        }
+    }
+    flushBody();
+    flushBullets();
+}
+
 function initVoiceJournalApp() {
     /** @type {HTMLSelectElement} */
     const categorySelect = requireElementById('category-select');
@@ -471,7 +571,7 @@ function initVoiceJournalApp() {
 
             const content = document.createElement('div');
             content.classList.add('entry-content');
-            content.textContent = entry.content;
+            renderEntryContent(content, entry.content);
 
             if (isCheckable) {
                 // Wrapper für Checkbox und Content

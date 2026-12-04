@@ -696,22 +696,33 @@ class HybridGeminiDescriptionGenerator(
                 )
             }
             GeminiProvider.AUTO -> {
-                val onDeviceResult = onDeviceClient.generateDescription(
-                    selectedText = cleanSelection,
-                    surroundingContext = surroundingContext,
-                    systemInstruction = resolvedInstruction
-                )
-                if (onDeviceResult is GeminiDescriptionResult.Success) {
-                    onDeviceResult
-                } else if (apiKey.trim().isNotEmpty()) {
-                    cloudClient.generateDescription(
+                if (apiKey.trim().isNotEmpty()) {
+                    val cloudResult = cloudClient.generateDescription(
                         selectedText = cleanSelection,
                         surroundingContext = surroundingContext,
                         apiKey = apiKey,
                         systemInstruction = resolvedInstruction
                     )
+                    if (cloudResult is GeminiDescriptionResult.Success) {
+                        cloudResult
+                    } else {
+                        val onDeviceResult = onDeviceClient.generateDescription(
+                            selectedText = cleanSelection,
+                            surroundingContext = surroundingContext,
+                            systemInstruction = resolvedInstruction
+                        )
+                        if (onDeviceResult is GeminiDescriptionResult.Success) {
+                            onDeviceResult
+                        } else {
+                            cloudResult
+                        }
+                    }
                 } else {
-                    onDeviceResult
+                    onDeviceClient.generateDescription(
+                        selectedText = cleanSelection,
+                        surroundingContext = surroundingContext,
+                        systemInstruction = resolvedInstruction
+                    )
                 }
             }
         }

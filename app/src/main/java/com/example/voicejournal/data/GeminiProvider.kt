@@ -6,7 +6,7 @@ enum class GeminiProvider(
 ) {
     AUTO(
         prefValue = "AUTO",
-        displayLabel = "Automatisch (On-Device → Cloud)"
+        displayLabel = "Automatisch (Cloud → On-Device)"
     ),
     ON_DEVICE(
         prefValue = "ON_DEVICE",

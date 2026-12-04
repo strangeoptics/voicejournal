@@ -160,7 +160,7 @@
     <string name="gemini_open_settings">Einstellungen öffnen</string>
     <string name="gemini_error_empty_selection">Bitte zuerst ein Wort oder einen Satz markieren.</string>
     <string name="gemini_error_missing_api_key">Gemini-API-Key fehlt in den Einstellungen.</string>
-    <string name="gemini_error_on_device_unavailable">Gemini Nano ist auf diesem Gerät nicht verfügbar. Hinterlege in den Einstellungen einen Gemini-API-Key für den Cloud-Fallback.</string>
+    <string name="gemini_error_on_device_unavailable">Gemini Nano ist auf diesem Gerät nicht verfügbar. Hinterlege in den Einstellungen einen Gemini-API-Key für den Cloud-Modus.</string>
     <string name="gemini_error_on_device_downloadable">Das Gemini-Nano-Modell wurde noch nicht heruntergeladen. Lade es in den Einstellungen oder hinterlege einen Gemini-API-Key.</string>
     <string name="gemini_error_on_device_downloading">Das Gemini-Nano-Modell wird gerade heruntergeladen. Bitte versuche es gleich erneut.</string>
     <string name="gemini_error_on_device_quota">Das On-Device-KI-Kontingent wurde vorübergehend erreicht. Bitte kurz warten.</string>
@@ -172,7 +172,7 @@
 
     <!-- Settings: Gemini -->
     <string name="settings_gemini_section">Gemini-Beschreibung (KI)</string>
-    <string name="settings_gemini_provider_auto">Automatisch (On-Device → Cloud)</string>
+    <string name="settings_gemini_provider_auto">Automatisch (Cloud → On-Device)</string>
     <string name="settings_gemini_provider_on_device">Gemini Nano (Offline / On-Device)</string>
     <string name="settings_gemini_provider_cloud">Gemini API (Cloud)</string>
     <string name="settings_gemini_nano_card_title">Gemini Nano Offline-Modell</string>
@@ -180,10 +180,86 @@
     <string name="settings_gemini_nano_downloadable">Das Gemini-Nano-Modell muss einmalig per WLAN heruntergeladen werden.</string>
     <string name="settings_gemini_nano_unavailable">Gemini Nano wird auf diesem Gerät nicht unterstützt.</string>
     <string name="settings_gemini_api_key_label">Gemini API Key (AI Studio)</string>
-    <string name="settings_gemini_api_key_auto_hint">Optional im Automatik-Modus: wird als Cloud-Fallback genutzt, wenn Gemini Nano nicht verfügbar ist.</string>
+    <string name="settings_gemini_api_key_auto_hint">Wird im Automatik-Modus zuerst genutzt. Ohne Internet oder Key springt Gemini Nano offline ein.</string>
     <string name="settings_gemini_include_context_title">Umgebenden Kontext mitsenden</string>
     <string name="settings_gemini_include_context_hint">Sendet einen kurzen Ausschnitt rund um die Markierung, um mehrdeutige Begriffe eindeutig zuzuordnen.</string>
     <string name="settings_gemini_system_prompt_label">System-Prompt</string>
     <string name="settings_gemini_system_prompt_hint">Legt Stil, Länge und Sprache der Gemini-Antworten fest. Leer lassen für den Standard-Prompt.</string>
     <string name="settings_gemini_system_prompt_reset">Zurücksetzen</string>
+
+    <!-- Settings Redesign (Material 3 Expressive) -->
+    <string name="settings_section_speech">Sprache &amp; Schnellaufnahme</string>
+    <string name="settings_section_ai">Gemini KI-Assistent</string>
+    <string name="settings_section_location">Standort &amp; GPS</string>
+    <string name="settings_section_appearance">Darstellung</string>
+    <string name="settings_section_system">Netzwerk &amp; System</string>
+
+    <string name="settings_speech_service_title">Spracherkennung</string>
+    <string name="settings_speech_segment_android">Android</string>
+    <string name="settings_speech_segment_cloud">Cloud</string>
+    <string name="settings_speech_segment_offline">Offline AI</string>
+    <string name="settings_speech_advanced_title">Erweiterte Aufnahme-Optionen</string>
+    <string name="settings_speech_advanced_summary">Max. %1$d s · Stille %2$d ms</string>
+    <string name="settings_speech_api_key_label">Google Cloud API Key</string>
+    <string name="settings_speech_api_key_missing">API-Key fehlt</string>
+    <string name="settings_speech_max_recording_label">Maximale Aufnahmedauer</string>
+    <string name="settings_speech_seconds_value">%1$d s</string>
+    <string name="settings_speech_silence_threshold_label">Stille-Schwellenwert</string>
+    <string name="settings_speech_silence_time_label">Automatisch stoppen nach Stille</string>
+    <string name="settings_speech_silence_time_cloud_label">Benötigte Stille</string>
+    <string name="settings_speech_ms_value">%1$d ms</string>
+    <string name="settings_speech_silence_mlkit_hint">Aktiv erst nach dem ersten gesprochenen Wort — kurze Denkpausen unterbrechen nicht.</string>
+    <string name="settings_quick_record_hint">Direkt über eine dauerhafte Benachrichtigung oder die Schnelleinstellungen diktieren.</string>
+    <string name="settings_quick_record_notification_short">Benachrichtigung</string>
+    <string name="settings_quick_record_qs_tile_short">QS-Kachel</string>
+    <string name="settings_quick_record_qs_tile_active">QS-Kachel aktiv</string>
+
+    <string name="settings_model_mlkit_title">ML Kit GenAI Offline-Modell</string>
+    <string name="settings_model_mlkit_ready">Bereit für Offline-Spracherkennung (On-Device über AICore).</string>
+    <string name="settings_model_mlkit_downloadable">Das On-Device-Sprachmodell muss einmalig per WLAN heruntergeladen werden.</string>
+    <string name="settings_model_mlkit_unavailable">ML Kit GenAI wird auf diesem Gerät oder für diese Sprache nicht unterstützt.</string>
+    <string name="settings_model_checking">Modellstatus wird geprüft…</string>
+    <string name="settings_model_badge_ready">Bereit</string>
+    <string name="settings_model_badge_download">Download</string>
+    <string name="settings_model_badge_downloading">Lädt…</string>
+    <string name="settings_model_badge_checking">Prüfe…</string>
+    <string name="settings_model_badge_unavailable">Nicht verfügbar</string>
+    <string name="settings_model_download_button">Modell herunterladen</string>
+    <string name="settings_model_refresh_button">Status prüfen</string>
+
+    <string name="settings_gemini_segment_auto">Auto</string>
+    <string name="settings_gemini_segment_on_device">On-Device</string>
+    <string name="settings_gemini_segment_cloud">Cloud</string>
+    <string name="settings_gemini_mode_auto_subtitle">Online (Cloud) zuerst, Offline als Fallback</string>
+    <string name="settings_gemini_mode_on_device_subtitle">Offline über Android AICore</string>
+    <string name="settings_gemini_mode_cloud_subtitle">Über Google AI Studio API</string>
+    <string name="settings_gemini_api_key_configured">Key hinterlegt</string>
+    <string name="settings_gemini_api_key_optional_unset">Optional · Nicht hinterlegt</string>
+    <string name="settings_gemini_api_key_unset">Nicht hinterlegt</string>
+    <string name="settings_gemini_prompt_default_summary">Standard-Prompt aktiv</string>
+    <string name="settings_gemini_prompt_custom_summary">Eigener Prompt: %1$s</string>
+    <string name="settings_gemini_prompt_sheet_title">System-Prompt bearbeiten</string>
+    <string name="settings_action_cancel">Abbrechen</string>
+    <string name="settings_action_apply">Übernehmen</string>
+    <string name="settings_action_show_key">API-Key anzeigen</string>
+    <string name="settings_action_hide_key">API-Key verbergen</string>
+    <string name="settings_action_expand">Ausklappen</string>
+    <string name="settings_action_collapse">Einklappen</string>
+
+    <string name="settings_gps_title">GPS-Tracking</string>
+    <string name="settings_gps_disabled">Deaktiviert</string>
+    <string name="settings_gps_summary_active">Alle %1$d Min. · %2$s</string>
+
+    <string name="settings_truncation_title">Textlänge für Vorschau</string>
+    <string name="settings_truncation_subtitle">Einträge nach %1$d Zeichen kürzen</string>
+    <string name="settings_truncation_custom_label">Eigener Wert</string>
+
+    <string name="settings_webserver_title">Lokaler Webserver</string>
+    <string name="settings_webserver_disabled">Aus</string>
+    <string name="settings_webserver_running">Aktiv · Port 8080</string>
+    <string name="settings_webserver_copy_url">Adresse kopieren</string>
+    <string name="settings_webserver_url_copied">%1$s kopiert</string>
+
+    <string name="settings_developer_mode_title">Entwicklermodus</string>
+    <string name="settings_developer_mode_subtitle">Zeigt Testdaten- und Debug-Optionen im Menü</string>
 </resources>

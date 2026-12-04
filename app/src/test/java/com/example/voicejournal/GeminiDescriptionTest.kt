@@ -117,13 +117,13 @@ class GeminiDescriptionTest {
     }
 
     @Test
-    fun `hybrid forwards custom system instruction to on-device and cloud clients`() = runBlocking {
+    fun `hybrid forwards custom system instruction to cloud and on-device clients`() = runBlocking {
         val customPrompt = "Antworte in einem sehr kurzen Stichpunkt auf Deutsch."
         val onDevice = FakeMlKitPromptClient(
-            GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_UNAVAILABLE)
+            GeminiDescriptionResult.Success("Stichpunkt", DescriptionSource.ON_DEVICE)
         )
         val cloud = FakeCloudGeminiClient(
-            GeminiDescriptionResult.Success("Stichpunkt", DescriptionSource.CLOUD)
+            GeminiDescriptionResult.Error(GeminiErrorKind.NETWORK_ERROR)
         )
         val generator = HybridGeminiDescriptionGenerator(onDevice, cloud)
 
@@ -135,8 +135,8 @@ class GeminiDescriptionTest {
             systemInstruction = customPrompt
         )
 
-        assertEquals(customPrompt, onDevice.lastSystemInstruction)
         assertEquals(customPrompt, cloud.lastSystemInstruction)
+        assertEquals(customPrompt, onDevice.lastSystemInstruction)
     }
 
     @Test
@@ -195,35 +195,9 @@ class GeminiDescriptionTest {
     }
 
     @Test
-    fun `hybrid AUTO uses on-device when available and skips cloud`() = runBlocking {
+    fun `hybrid AUTO uses cloud when api key is configured and skips on-device`() = runBlocking {
         val onDevice = FakeMlKitPromptClient(
             GeminiDescriptionResult.Success("Offline Beschreibung.", DescriptionSource.ON_DEVICE)
-        )
-        val cloud = FakeCloudGeminiClient(
-            GeminiDescriptionResult.Success("Cloud Beschreibung.", DescriptionSource.CLOUD)
-        )
-        val generator = HybridGeminiDescriptionGenerator(onDevice, cloud)
-
-        val result = generator.generateDescription(
-            selectedText = "Test",
-            surroundingContext = null,
-            provider = GeminiProvider.AUTO,
-            apiKey = "secret-key"
-        )
-
-        assertEquals(
-            GeminiDescriptionResult.Success("Offline Beschreibung.", DescriptionSource.ON_DEVICE),
-            result
-        )
-        assertEquals(1, onDevice.generateCalls)
-        assertEquals(0, cloud.generateCalls)
-    }
-
-    @Test
-    fun `hybrid AUTO falls back to cloud when on-device unavailable and key exists`() = runBlocking {
-        val onDevice = FakeMlKitPromptClient(
-            GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_UNAVAILABLE),
-            status = MlKitModelStatus.UNAVAILABLE
         )
         val cloud = FakeCloudGeminiClient(
             GeminiDescriptionResult.Success("Cloud Beschreibung.", DescriptionSource.CLOUD)
@@ -241,16 +215,63 @@ class GeminiDescriptionTest {
             GeminiDescriptionResult.Success("Cloud Beschreibung.", DescriptionSource.CLOUD),
             result
         )
-        assertEquals(1, onDevice.generateCalls)
         assertEquals(1, cloud.generateCalls)
         assertEquals("secret-key", cloud.lastApiKey)
+        assertEquals(0, onDevice.generateCalls)
     }
 
     @Test
-    fun `hybrid AUTO returns on-device error when no cloud api key configured`() = runBlocking {
+    fun `hybrid AUTO falls back to on-device when cloud fails`() = runBlocking {
         val onDevice = FakeMlKitPromptClient(
-            GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_DOWNLOADABLE),
-            status = MlKitModelStatus.DOWNLOADABLE
+            GeminiDescriptionResult.Success("Offline Beschreibung.", DescriptionSource.ON_DEVICE)
+        )
+        val cloud = FakeCloudGeminiClient(
+            GeminiDescriptionResult.Error(GeminiErrorKind.NETWORK_ERROR)
+        )
+        val generator = HybridGeminiDescriptionGenerator(onDevice, cloud)
+
+        val result = generator.generateDescription(
+            selectedText = "Test",
+            surroundingContext = "Kontext",
+            provider = GeminiProvider.AUTO,
+            apiKey = "secret-key"
+        )
+
+        assertEquals(
+            GeminiDescriptionResult.Success("Offline Beschreibung.", DescriptionSource.ON_DEVICE),
+            result
+        )
+        assertEquals(1, cloud.generateCalls)
+        assertEquals(1, onDevice.generateCalls)
+    }
+
+    @Test
+    fun `hybrid AUTO returns cloud error when both cloud and on-device fail`() = runBlocking {
+        val onDevice = FakeMlKitPromptClient(
+            GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_UNAVAILABLE),
+            status = MlKitModelStatus.UNAVAILABLE
+        )
+        val cloud = FakeCloudGeminiClient(
+            GeminiDescriptionResult.Error(GeminiErrorKind.NETWORK_ERROR)
+        )
+        val generator = HybridGeminiDescriptionGenerator(onDevice, cloud)
+
+        val result = generator.generateDescription(
+            selectedText = "Test",
+            surroundingContext = null,
+            provider = GeminiProvider.AUTO,
+            apiKey = "secret-key"
+        )
+
+        assertEquals(GeminiDescriptionResult.Error(GeminiErrorKind.NETWORK_ERROR), result)
+        assertEquals(1, cloud.generateCalls)
+        assertEquals(1, onDevice.generateCalls)
+    }
+
+    @Test
+    fun `hybrid AUTO uses on-device directly when no cloud api key configured`() = runBlocking {
+        val onDevice = FakeMlKitPromptClient(
+            GeminiDescriptionResult.Success("Offline Beschreibung.", DescriptionSource.ON_DEVICE)
         )
         val cloud = FakeCloudGeminiClient(
             GeminiDescriptionResult.Success("Cloud Beschreibung.", DescriptionSource.CLOUD)
@@ -264,9 +285,12 @@ class GeminiDescriptionTest {
             apiKey = "   "
         )
 
-        assertEquals(GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_DOWNLOADABLE), result)
-        assertEquals(1, onDevice.generateCalls)
+        assertEquals(
+            GeminiDescriptionResult.Success("Offline Beschreibung.", DescriptionSource.ON_DEVICE),
+            result
+        )
         assertEquals(0, cloud.generateCalls)
+        assertEquals(1, onDevice.generateCalls)
     }
 
     @Test

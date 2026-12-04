@@ -172,7 +172,7 @@
 
     <!-- Settings: Gemini -->
     <string name="settings_gemini_section">Gemini Description (AI)</string>
-    <string name="settings_gemini_provider_auto">Automatic (On-Device → Cloud)</string>
+    <string name="settings_gemini_provider_auto">Automatic (Cloud → On-Device)</string>
     <string name="settings_gemini_provider_on_device">Gemini Nano (Offline / On-Device)</string>
     <string name="settings_gemini_provider_cloud">Gemini API (Cloud)</string>
     <string name="settings_gemini_nano_card_title">Gemini Nano On-Device Model</string>
@@ -180,10 +180,86 @@
     <string name="settings_gemini_nano_downloadable">The on-device Gemini Nano model must be downloaded once via Wi-Fi.</string>
     <string name="settings_gemini_nano_unavailable">Gemini Nano is not supported on this device.</string>
     <string name="settings_gemini_api_key_label">Gemini API Key (AI Studio)</string>
-    <string name="settings_gemini_api_key_auto_hint">Optional in Automatic mode: used as Cloud fallback when Gemini Nano is unavailable.</string>
+    <string name="settings_gemini_api_key_auto_hint">Used first in Automatic mode. If offline or no key is set, Gemini Nano is used as fallback.</string>
     <string name="settings_gemini_include_context_title">Include surrounding context</string>
     <string name="settings_gemini_include_context_hint">Sends a short snippet around the highlighted word to disambiguate meanings.</string>
     <string name="settings_gemini_system_prompt_label">System prompt</string>
     <string name="settings_gemini_system_prompt_hint">Defines style, length, and language of Gemini responses. Leave blank to use the default prompt.</string>
     <string name="settings_gemini_system_prompt_reset">Reset</string>
+
+    <!-- Settings Redesign (Material 3 Expressive) -->
+    <string name="settings_section_speech">Speech &amp; Quick Record</string>
+    <string name="settings_section_ai">Gemini AI Assistant</string>
+    <string name="settings_section_location">Location &amp; GPS</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_section_system">Network &amp; System</string>
+
+    <string name="settings_speech_service_title">Speech Recognition</string>
+    <string name="settings_speech_segment_android">Android</string>
+    <string name="settings_speech_segment_cloud">Cloud</string>
+    <string name="settings_speech_segment_offline">Offline AI</string>
+    <string name="settings_speech_advanced_title">Advanced recording options</string>
+    <string name="settings_speech_advanced_summary">Max. %1$d s · Silence %2$d ms</string>
+    <string name="settings_speech_api_key_label">Google Cloud API Key</string>
+    <string name="settings_speech_api_key_missing">API key missing</string>
+    <string name="settings_speech_max_recording_label">Max recording duration</string>
+    <string name="settings_speech_seconds_value">%1$d s</string>
+    <string name="settings_speech_silence_threshold_label">Silence threshold</string>
+    <string name="settings_speech_silence_time_label">Auto-stop after silence</string>
+    <string name="settings_speech_silence_time_cloud_label">Required silence</string>
+    <string name="settings_speech_ms_value">%1$d ms</string>
+    <string name="settings_speech_silence_mlkit_hint">Starts only after the first spoken word — short pauses will not interrupt recording.</string>
+    <string name="settings_quick_record_hint">Dictate directly from a persistent notification or Quick Settings.</string>
+    <string name="settings_quick_record_notification_short">Notification</string>
+    <string name="settings_quick_record_qs_tile_short">QS Tile</string>
+    <string name="settings_quick_record_qs_tile_active">QS Tile active</string>
+
+    <string name="settings_model_mlkit_title">ML Kit GenAI Offline Model</string>
+    <string name="settings_model_mlkit_ready">Ready for offline speech recognition (On-Device via AICore).</string>
+    <string name="settings_model_mlkit_downloadable">The on-device speech model must be downloaded once via Wi-Fi.</string>
+    <string name="settings_model_mlkit_unavailable">ML Kit GenAI is not supported on this device or for this language.</string>
+    <string name="settings_model_checking">Checking model status…</string>
+    <string name="settings_model_badge_ready">Ready</string>
+    <string name="settings_model_badge_download">Download</string>
+    <string name="settings_model_badge_downloading">Loading…</string>
+    <string name="settings_model_badge_checking">Checking…</string>
+    <string name="settings_model_badge_unavailable">Unavailable</string>
+    <string name="settings_model_download_button">Download model</string>
+    <string name="settings_model_refresh_button">Check status</string>
+
+    <string name="settings_gemini_segment_auto">Auto</string>
+    <string name="settings_gemini_segment_on_device">On-Device</string>
+    <string name="settings_gemini_segment_cloud">Cloud</string>
+    <string name="settings_gemini_mode_auto_subtitle">Online (Cloud) first, Offline fallback</string>
+    <string name="settings_gemini_mode_on_device_subtitle">Offline via Android AICore</string>
+    <string name="settings_gemini_mode_cloud_subtitle">Via Google AI Studio API</string>
+    <string name="settings_gemini_api_key_configured">Key configured</string>
+    <string name="settings_gemini_api_key_optional_unset">Optional · Not configured</string>
+    <string name="settings_gemini_api_key_unset">Not configured</string>
+    <string name="settings_gemini_prompt_default_summary">Default prompt active</string>
+    <string name="settings_gemini_prompt_custom_summary">Custom: %1$s</string>
+    <string name="settings_gemini_prompt_sheet_title">Edit system prompt</string>
+    <string name="settings_action_cancel">Cancel</string>
+    <string name="settings_action_apply">Apply</string>
+    <string name="settings_action_show_key">Show API key</string>
+    <string name="settings_action_hide_key">Hide API key</string>
+    <string name="settings_action_expand">Expand</string>
+    <string name="settings_action_collapse">Collapse</string>
+
+    <string name="settings_gps_title">GPS Tracking</string>
+    <string name="settings_gps_disabled">Disabled</string>
+    <string name="settings_gps_summary_active">Every %1$d min · %2$s</string>
+
+    <string name="settings_truncation_title">Preview text length</string>
+    <string name="settings_truncation_subtitle">Truncate entries after %1$d characters</string>
+    <string name="settings_truncation_custom_label">Custom</string>
+
+    <string name="settings_webserver_title">Local Web Server</string>
+    <string name="settings_webserver_disabled">Off</string>
+    <string name="settings_webserver_running">Running · Port 8080</string>
+    <string name="settings_webserver_copy_url">Copy address</string>
+    <string name="settings_webserver_url_copied">Copied %1$s</string>
+
+    <string name="settings_developer_mode_title">Developer Mode</string>
+    <string name="settings_developer_mode_subtitle">Shows test data and debug options in the menu</string>
 </resources>

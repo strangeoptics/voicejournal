@@ -58,6 +58,7 @@ fun JournalEntryItem(
     truncationLength: Int,
     onEntrySelected: (EntryWithCategories) -> Unit,
     onLongClickEntry: ((EntryWithCategories) -> Unit)? = null,
+    onTimeLongClick: ((EntryWithCategories) -> Unit)? = null,
     onToggleSelection: (UUID) -> Unit = {},
     onPhotoIconClicked: (EntryWithCategories) -> Unit = {},
     onGoToEntryClicked: ((EntryWithCategories) -> Unit)? = null,
@@ -192,9 +193,21 @@ fun JournalEntryItem(
                             )
                         }
                         if (shouldShowDate) {
+                            val timeModifier = if (onTimeLongClick != null && !isSelectionMode) {
+                                Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .combinedClickable(
+                                        onClick = handleCardClick,
+                                        onLongClick = { onTimeLongClick(entryWithCategories) }
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                            } else {
+                                Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                            }
                             Text(
                                 text = timeText,
                                 style = MaterialTheme.typography.bodySmall,
+                                modifier = timeModifier
                             )
                         }
                     }

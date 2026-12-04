@@ -424,6 +424,11 @@ class MainActivity : ComponentActivity() {
                                 selectedDate = selectedDate,
                                 onDateSelected = viewModel::onDateSelected,
                                 onEntrySelected = viewModel::onEntrySelected,
+                                onEntryTimeLongClicked = { entryWithCategories ->
+                                    context.startActivity(
+                                        EditEntryActivity.newIntent(context, entryWithCategories.entry.id)
+                                    )
+                                },
                                 onDateLongClicked = { date ->
                                     ExternalNavigationHelper.openGooglePhotos(context, date)
                                 },

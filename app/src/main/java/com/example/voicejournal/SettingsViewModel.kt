@@ -205,6 +205,7 @@ class SettingsViewModel(
     val geminiProvider: StateFlow<GeminiProvider> = settingsRepository.geminiProvider
     val geminiApiKey: StateFlow<String> = settingsRepository.geminiApiKey
     val geminiIncludeContext: StateFlow<Boolean> = settingsRepository.geminiIncludeContext
+    val geminiSystemPrompt: StateFlow<String> = settingsRepository.geminiSystemPrompt
 
     private val mlKitModelController = MlKitModelStateController(
         scope = viewModelScope,
@@ -284,6 +285,14 @@ class SettingsViewModel(
 
     fun saveGeminiIncludeContext(include: Boolean) {
         settingsRepository.setGeminiIncludeContext(include)
+    }
+
+    fun saveGeminiSystemPrompt(prompt: String) {
+        settingsRepository.setGeminiSystemPrompt(prompt)
+    }
+
+    fun resetGeminiSystemPrompt() {
+        settingsRepository.resetGeminiSystemPrompt()
     }
 
     fun refreshGeminiNanoModelStatus(force: Boolean = false) {

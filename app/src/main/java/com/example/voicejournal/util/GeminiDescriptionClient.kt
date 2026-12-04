@@ -58,10 +58,14 @@ sealed interface GeminiDescriptionResult {
 
 object GeminiPromptBuilder {
 
-    internal const val SYSTEM_INSTRUCTION_TEXT =
+    const val DEFAULT_SYSTEM_INSTRUCTION =
         "Erkläre oder beschreibe das markierte Wort, den Begriff oder den Satz kurz und sachlich in 1 bis 3 prägnanten Sätzen. " +
             "Antworte immer auf Deutsch, auch wenn der markierte Text fremdsprachig ist. " +
             "Gib ausschließlich reinen Fließtext ohne Markdown, Aufzählungen, Überschriften oder Einleitungsfloskeln aus."
+
+    fun resolveSystemInstruction(customPrompt: String?): String {
+        return customPrompt?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_SYSTEM_INSTRUCTION
+    }
 
     internal const val DEFAULT_CONTEXT_RADIUS = 150
 
@@ -118,7 +122,6 @@ object GeminiPromptBuilder {
                 append("\n\nUmgebender Kontext (nur zur Bedeutungszuordnung):\n")
                 append(cleanContext)
             }
-            append("\n\nKurze Beschreibung auf Deutsch (1–3 Sätze):")
         }
     }
 
@@ -126,19 +129,24 @@ object GeminiPromptBuilder {
      * Uses concise instructions with `##` delimiters for reliable Gemini Nano adherence
      * across both V2 and V3 on-device runtimes.
      */
-    fun buildOnDevicePrompt(selectedText: String, surroundingContext: String?): String {
+    fun buildOnDevicePrompt(
+        selectedText: String,
+        surroundingContext: String?,
+        systemInstruction: String = DEFAULT_SYSTEM_INSTRUCTION
+    ): String {
         val cleanSelection = selectedText.trim()
         val cleanContext = surroundingContext?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedInstruction = resolveSystemInstruction(systemInstruction)
         return buildString {
             append("## Anweisung\n")
-            append(SYSTEM_INSTRUCTION_TEXT)
+            append(resolvedInstruction)
             append("\n\n## Markierter Text\n")
             append(cleanSelection)
             if (cleanContext != null) {
                 append("\n\n## Kontext\n")
                 append(cleanContext)
             }
-            append("\n\n## Beschreibung auf Deutsch\n")
+            append("\n\n## Antwort\n")
         }
     }
 
@@ -187,7 +195,8 @@ interface MlKitPromptClient {
     fun downloadModel(): Flow<MlKitDownloadEvent>
     suspend fun generateDescription(
         selectedText: String,
-        surroundingContext: String?
+        surroundingContext: String?,
+        systemInstruction: String = GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION
     ): GeminiDescriptionResult
     suspend fun warmup() {}
     fun close() {}
@@ -312,7 +321,8 @@ class DefaultMlKitPromptClient(
 
     override suspend fun generateDescription(
         selectedText: String,
-        surroundingContext: String?
+        surroundingContext: String?,
+        systemInstruction: String
     ): GeminiDescriptionResult {
         val cleanSelection = selectedText.trim()
         if (cleanSelection.isEmpty()) {
@@ -332,7 +342,11 @@ class DefaultMlKitPromptClient(
             MlKitModelStatus.AVAILABLE -> Unit
         }
 
-        val prompt = GeminiPromptBuilder.buildOnDevicePrompt(cleanSelection, surroundingContext)
+        val prompt = GeminiPromptBuilder.buildOnDevicePrompt(
+            selectedText = cleanSelection,
+            surroundingContext = surroundingContext,
+            systemInstruction = systemInstruction
+        )
         return try {
             val request = generateContentRequest(TextPart(prompt)) {
                 temperature = 0.2f
@@ -455,7 +469,8 @@ interface CloudGeminiDescriptionClient {
     suspend fun generateDescription(
         selectedText: String,
         surroundingContext: String?,
-        apiKey: String
+        apiKey: String,
+        systemInstruction: String = GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION
     ): GeminiDescriptionResult
 }
 
@@ -475,7 +490,8 @@ class HttpGeminiDescriptionClient(
     override suspend fun generateDescription(
         selectedText: String,
         surroundingContext: String?,
-        apiKey: String
+        apiKey: String,
+        systemInstruction: String
     ): GeminiDescriptionResult {
         val cleanSelection = selectedText.trim()
         if (cleanSelection.isEmpty()) {
@@ -487,11 +503,12 @@ class HttpGeminiDescriptionClient(
             return GeminiDescriptionResult.Error(GeminiErrorKind.MISSING_API_KEY)
         }
 
+        val resolvedInstruction = GeminiPromptBuilder.resolveSystemInstruction(systemInstruction)
         val userPrompt = GeminiPromptBuilder.buildCloudUserPrompt(cleanSelection, surroundingContext)
         val requestJson = geminiJson.encodeToString(
             GeminiGenerateContentRequest(
                 systemInstruction = GeminiContent(
-                    parts = listOf(GeminiPart(text = GeminiPromptBuilder.SYSTEM_INSTRUCTION_TEXT))
+                    parts = listOf(GeminiPart(text = resolvedInstruction))
                 ),
                 contents = listOf(
                     GeminiContent(
@@ -635,7 +652,8 @@ interface GeminiDescriptionGenerator {
         selectedText: String,
         surroundingContext: String?,
         provider: GeminiProvider,
-        apiKey: String
+        apiKey: String,
+        systemInstruction: String = GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION
     ): GeminiDescriptionResult
 
     suspend fun warmupOnDeviceIfNeeded(provider: GeminiProvider) {}
@@ -651,24 +669,37 @@ class HybridGeminiDescriptionGenerator(
         selectedText: String,
         surroundingContext: String?,
         provider: GeminiProvider,
-        apiKey: String
+        apiKey: String,
+        systemInstruction: String
     ): GeminiDescriptionResult {
         val cleanSelection = selectedText.trim()
         if (cleanSelection.isEmpty()) {
             return GeminiDescriptionResult.Error(GeminiErrorKind.EMPTY_SELECTION)
         }
 
+        val resolvedInstruction = GeminiPromptBuilder.resolveSystemInstruction(systemInstruction)
+
         return when (provider) {
             GeminiProvider.ON_DEVICE -> {
-                onDeviceClient.generateDescription(cleanSelection, surroundingContext)
+                onDeviceClient.generateDescription(
+                    selectedText = cleanSelection,
+                    surroundingContext = surroundingContext,
+                    systemInstruction = resolvedInstruction
+                )
             }
             GeminiProvider.CLOUD -> {
-                cloudClient.generateDescription(cleanSelection, surroundingContext, apiKey)
+                cloudClient.generateDescription(
+                    selectedText = cleanSelection,
+                    surroundingContext = surroundingContext,
+                    apiKey = apiKey,
+                    systemInstruction = resolvedInstruction
+                )
             }
             GeminiProvider.AUTO -> {
                 val onDeviceResult = onDeviceClient.generateDescription(
                     selectedText = cleanSelection,
-                    surroundingContext = surroundingContext
+                    surroundingContext = surroundingContext,
+                    systemInstruction = resolvedInstruction
                 )
                 if (onDeviceResult is GeminiDescriptionResult.Success) {
                     onDeviceResult
@@ -676,7 +707,8 @@ class HybridGeminiDescriptionGenerator(
                     cloudClient.generateDescription(
                         selectedText = cleanSelection,
                         surroundingContext = surroundingContext,
-                        apiKey = apiKey
+                        apiKey = apiKey,
+                        systemInstruction = resolvedInstruction
                     )
                 } else {
                     onDeviceResult

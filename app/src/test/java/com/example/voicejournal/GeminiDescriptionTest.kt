@@ -28,6 +28,7 @@ class GeminiDescriptionTest {
         private val status: MlKitModelStatus = MlKitModelStatus.AVAILABLE
     ) : MlKitPromptClient {
         var generateCalls = 0
+        var lastSystemInstruction: String? = null
         var closed = false
 
         override suspend fun checkStatus(): MlKitModelStatus = status
@@ -35,9 +36,11 @@ class GeminiDescriptionTest {
 
         override suspend fun generateDescription(
             selectedText: String,
-            surroundingContext: String?
+            surroundingContext: String?,
+            systemInstruction: String
         ): GeminiDescriptionResult {
             generateCalls++
+            lastSystemInstruction = systemInstruction
             return result
         }
 
@@ -51,14 +54,17 @@ class GeminiDescriptionTest {
     ) : CloudGeminiDescriptionClient {
         var generateCalls = 0
         var lastApiKey: String? = null
+        var lastSystemInstruction: String? = null
 
         override suspend fun generateDescription(
             selectedText: String,
             surroundingContext: String?,
-            apiKey: String
+            apiKey: String,
+            systemInstruction: String
         ): GeminiDescriptionResult {
             generateCalls++
             lastApiKey = apiKey
+            lastSystemInstruction = systemInstruction
             return result
         }
     }
@@ -95,7 +101,42 @@ class GeminiDescriptionTest {
         assertTrue(prompt.contains("Antworte immer auf Deutsch"))
         assertTrue(prompt.contains("## Markierter Text\nJava"))
         assertTrue(prompt.contains("## Kontext\nIch entwickle in Java eine App."))
-        assertTrue(prompt.contains("## Beschreibung auf Deutsch"))
+        assertTrue(prompt.contains("## Antwort"))
+    }
+
+    @Test
+    fun `resolveSystemInstruction falls back to default when blank and preserves custom text`() {
+        assertEquals(
+            GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION,
+            GeminiPromptBuilder.resolveSystemInstruction("   ")
+        )
+        assertEquals(
+            "Antworte in genau einem Satz.",
+            GeminiPromptBuilder.resolveSystemInstruction("  Antworte in genau einem Satz.  ")
+        )
+    }
+
+    @Test
+    fun `hybrid forwards custom system instruction to on-device and cloud clients`() = runBlocking {
+        val customPrompt = "Antworte in einem sehr kurzen Stichpunkt auf Deutsch."
+        val onDevice = FakeMlKitPromptClient(
+            GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_UNAVAILABLE)
+        )
+        val cloud = FakeCloudGeminiClient(
+            GeminiDescriptionResult.Success("Stichpunkt", DescriptionSource.CLOUD)
+        )
+        val generator = HybridGeminiDescriptionGenerator(onDevice, cloud)
+
+        generator.generateDescription(
+            selectedText = "Test",
+            surroundingContext = null,
+            provider = GeminiProvider.AUTO,
+            apiKey = "secret-key",
+            systemInstruction = customPrompt
+        )
+
+        assertEquals(customPrompt, onDevice.lastSystemInstruction)
+        assertEquals(customPrompt, cloud.lastSystemInstruction)
     }
 
     @Test

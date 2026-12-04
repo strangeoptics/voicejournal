@@ -362,6 +362,9 @@ class EditEntryViewModel(
 
         val provider = settingsRepository.geminiProvider.value
         val apiKey = settingsRepository.geminiApiKey.value
+        val systemInstruction = GeminiPromptBuilder.resolveSystemInstruction(
+            settingsRepository.geminiSystemPrompt.value
+        )
 
         geminiDescriptionJob = viewModelScope.launch {
             try {
@@ -369,7 +372,8 @@ class EditEntryViewModel(
                     selectedText = selectedText,
                     surroundingContext = surroundingContext,
                     provider = provider,
-                    apiKey = apiKey
+                    apiKey = apiKey,
+                    systemInstruction = systemInstruction
                 )
                 _geminiDescriptionState.value = when (result) {
                     is GeminiDescriptionResult.Success -> GeminiDescriptionUiState.Editing(

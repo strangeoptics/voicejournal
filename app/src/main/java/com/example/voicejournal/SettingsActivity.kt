@@ -51,6 +51,7 @@ class SettingsActivity : ComponentActivity() {
                 val geminiProvider by viewModel.geminiProvider.collectAsStateWithLifecycle()
                 val geminiApiKey by viewModel.geminiApiKey.collectAsStateWithLifecycle()
                 val geminiIncludeContext by viewModel.geminiIncludeContext.collectAsStateWithLifecycle()
+                val geminiSystemPrompt by viewModel.geminiSystemPrompt.collectAsStateWithLifecycle()
                 val geminiNanoModelUiState by viewModel.geminiNanoModelUiState.collectAsStateWithLifecycle()
 
                 val ipAddress = remember(isWebServerEnabled) {
@@ -130,6 +131,7 @@ class SettingsActivity : ComponentActivity() {
                     currentGeminiProvider = geminiProvider,
                     currentGeminiApiKey = geminiApiKey,
                     geminiIncludeContext = geminiIncludeContext,
+                    currentGeminiSystemPrompt = geminiSystemPrompt,
                     geminiNanoModelUiState = geminiNanoModelUiState,
                     onGpsEnableChanged = { enabled ->
                         if (!enabled) {
@@ -216,6 +218,8 @@ class SettingsActivity : ComponentActivity() {
                     onGeminiProviderChanged = viewModel::saveGeminiProvider,
                     onGeminiApiKeyChanged = viewModel::saveGeminiApiKey,
                     onGeminiIncludeContextChanged = viewModel::saveGeminiIncludeContext,
+                    onGeminiSystemPromptChanged = viewModel::saveGeminiSystemPrompt,
+                    onResetGeminiSystemPrompt = viewModel::resetGeminiSystemPrompt,
                     onRefreshGeminiNanoStatus = { viewModel.refreshGeminiNanoModelStatus(force = true) },
                     onDownloadGeminiNanoModel = viewModel::downloadGeminiNanoModel,
                     onBackPressed = { finish() }

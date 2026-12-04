@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.example.voicejournal.LocationTrackingService
+import com.example.voicejournal.util.GeminiPromptBuilder
 import com.example.voicejournal.util.SecureApiKeyStore
 import com.example.voicejournal.worker.LocationWorker
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,7 @@ class SettingsRepository(
         const val KEY_QS_TILE_ADDED = "qs_tile_added"
         const val KEY_GEMINI_PROVIDER = "gemini_provider"
         const val KEY_GEMINI_INCLUDE_CONTEXT = "gemini_include_context"
+        const val KEY_GEMINI_SYSTEM_PROMPT = "gemini_system_prompt"
 
         const val DEFAULT_GPS_INTERVAL_MINUTES = LocationWorker.MIN_INTERVAL_MINUTES
         const val MIN_GPS_INTERVAL_MINUTES = LocationTrackingService.MIN_SERVICE_INTERVAL_MINUTES
@@ -114,6 +116,12 @@ class SettingsRepository(
     )
     val geminiIncludeContext: StateFlow<Boolean> = _geminiIncludeContext.asStateFlow()
 
+    private val _geminiSystemPrompt = MutableStateFlow(
+        sharedPreferences.getString(KEY_GEMINI_SYSTEM_PROMPT, null)
+            ?: GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION
+    )
+    val geminiSystemPrompt: StateFlow<String> = _geminiSystemPrompt.asStateFlow()
+
     // Held strongly on the singleton repository so SharedPreferences' WeakHashMap never drops it
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         when (key) {
@@ -156,6 +164,10 @@ class SettingsRepository(
             }
             KEY_GEMINI_INCLUDE_CONTEXT -> {
                 _geminiIncludeContext.value = prefs.getBoolean(key, true)
+            }
+            KEY_GEMINI_SYSTEM_PROMPT -> {
+                _geminiSystemPrompt.value = prefs.getString(key, null)
+                    ?: GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION
             }
         }
     }
@@ -254,5 +266,15 @@ class SettingsRepository(
     fun setGeminiIncludeContext(include: Boolean) {
         _geminiIncludeContext.value = include
         sharedPreferences.edit { putBoolean(KEY_GEMINI_INCLUDE_CONTEXT, include) }
+    }
+
+    fun setGeminiSystemPrompt(prompt: String) {
+        _geminiSystemPrompt.value = prompt
+        sharedPreferences.edit { putString(KEY_GEMINI_SYSTEM_PROMPT, prompt) }
+    }
+
+    fun resetGeminiSystemPrompt() {
+        _geminiSystemPrompt.value = GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION
+        sharedPreferences.edit { remove(KEY_GEMINI_SYSTEM_PROMPT) }
     }
 }

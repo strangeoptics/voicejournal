@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -60,6 +61,7 @@ import com.example.voicejournal.data.GeminiProvider
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.ui.theme.VoicejournalTheme
+import com.example.voicejournal.util.GeminiPromptBuilder
 import com.example.voicejournal.worker.LocationWorker
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -84,6 +86,7 @@ fun SettingsScreen(
     currentGeminiProvider: GeminiProvider = GeminiProvider.AUTO,
     currentGeminiApiKey: String = "",
     geminiIncludeContext: Boolean = true,
+    currentGeminiSystemPrompt: String = GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION,
     geminiNanoModelUiState: MlKitModelUiState = MlKitModelUiState.Checking,
     onGpsEnableChanged: (Boolean) -> Unit,
     onWebServerEnableChanged: (Boolean) -> Unit,
@@ -102,6 +105,8 @@ fun SettingsScreen(
     onGeminiProviderChanged: (GeminiProvider) -> Unit = {},
     onGeminiApiKeyChanged: (String) -> Unit = {},
     onGeminiIncludeContextChanged: (Boolean) -> Unit = {},
+    onGeminiSystemPromptChanged: (String) -> Unit = {},
+    onResetGeminiSystemPrompt: () -> Unit = {},
     onRefreshGeminiNanoStatus: () -> Unit = {},
     onDownloadGeminiNanoModel: () -> Unit = {},
     onBackPressed: () -> Unit
@@ -110,6 +115,9 @@ fun SettingsScreen(
     var isApiKeyVisible by rememberSaveable { mutableStateOf(false) }
     var geminiApiKey by remember(currentGeminiApiKey) { mutableStateOf(currentGeminiApiKey) }
     var isGeminiApiKeyVisible by rememberSaveable { mutableStateOf(false) }
+    var geminiSystemPrompt by remember(currentGeminiSystemPrompt) {
+        mutableStateOf(currentGeminiSystemPrompt)
+    }
     var truncationLengthState by rememberSaveable(truncationLength) { mutableStateOf(truncationLength.toString()) }
 
     val minGpsMinutes = SettingsRepository.MIN_GPS_INTERVAL_MINUTES
@@ -737,6 +745,44 @@ fun SettingsScreen(
                         onCheckedChange = onGeminiIncludeContextChanged
                     )
                 }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_gemini_system_prompt_label),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(
+                        onClick = {
+                            geminiSystemPrompt = GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION
+                            onResetGeminiSystemPrompt()
+                        },
+                        enabled = geminiSystemPrompt.trim() != GeminiPromptBuilder.DEFAULT_SYSTEM_INSTRUCTION
+                    ) {
+                        Text(stringResource(R.string.settings_gemini_system_prompt_reset))
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.settings_gemini_system_prompt_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                OutlinedTextField(
+                    value = geminiSystemPrompt,
+                    onValueChange = {
+                        geminiSystemPrompt = it
+                        onGeminiSystemPromptChanged(it)
+                    },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     )

@@ -183,4 +183,7 @@
     <string name="settings_gemini_api_key_auto_hint">Optional im Automatik-Modus: wird als Cloud-Fallback genutzt, wenn Gemini Nano nicht verfügbar ist.</string>
     <string name="settings_gemini_include_context_title">Umgebenden Kontext mitsenden</string>
     <string name="settings_gemini_include_context_hint">Sendet einen kurzen Ausschnitt rund um die Markierung, um mehrdeutige Begriffe eindeutig zuzuordnen.</string>
+    <string name="settings_gemini_system_prompt_label">System-Prompt</string>
+    <string name="settings_gemini_system_prompt_hint">Legt Stil, Länge und Sprache der Gemini-Antworten fest. Leer lassen für den Standard-Prompt.</string>
+    <string name="settings_gemini_system_prompt_reset">Zurücksetzen</string>
 </resources>

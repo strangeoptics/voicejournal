@@ -183,4 +183,7 @@
     <string name="settings_gemini_api_key_auto_hint">Optional in Automatic mode: used as Cloud fallback when Gemini Nano is unavailable.</string>
     <string name="settings_gemini_include_context_title">Include surrounding context</string>
     <string name="settings_gemini_include_context_hint">Sends a short snippet around the highlighted word to disambiguate meanings.</string>
+    <string name="settings_gemini_system_prompt_label">System prompt</string>
+    <string name="settings_gemini_system_prompt_hint">Defines style, length, and language of Gemini responses. Leave blank to use the default prompt.</string>
+    <string name="settings_gemini_system_prompt_reset">Reset</string>
 </resources>

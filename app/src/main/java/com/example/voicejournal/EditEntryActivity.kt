@@ -43,10 +43,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
@@ -273,6 +275,7 @@ fun EditEntryScreen(
     var isAdditionalOptionsExpanded by rememberSaveable {
         mutableStateOf(stopDateTimeMillis != null)
     }
+    var isContentExpanded by rememberSaveable { mutableStateOf(false) }
 
     EntryPickerDialogs(
         activePicker = activePicker,
@@ -338,6 +341,22 @@ fun EditEntryScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { isContentExpanded = !isContentExpanded }) {
+                        Icon(
+                            imageVector = if (isContentExpanded) {
+                                Icons.Default.CloseFullscreen
+                            } else {
+                                Icons.Default.OpenInFull
+                            },
+                            contentDescription = stringResource(
+                                if (isContentExpanded) {
+                                    R.string.edit_entry_collapse_content
+                                } else {
+                                    R.string.edit_entry_expand_content
+                                }
+                            )
+                        )
+                    }
                     IconButton(onClick = {
                         if (isRecording) {
                             speechRecognitionManager.stopListening()
@@ -363,13 +382,16 @@ fun EditEntryScreen(
             )
         }
     ) { padding ->
+        val scrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding()
                 .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp)
-                .verticalScroll(rememberScrollState())
+                .then(
+                    if (isContentExpanded) Modifier else Modifier.verticalScroll(scrollState)
+                )
         ) {
             val configuration = LocalConfiguration.current
             val screenHeight = configuration.screenHeightDp.dp
@@ -378,86 +400,95 @@ fun EditEntryScreen(
                 onValueChange = { viewModel.updateContent(it) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(screenHeight / 3),
+                    .then(
+                        if (isContentExpanded) {
+                            Modifier.weight(1f)
+                        } else {
+                            Modifier.height(screenHeight / 3)
+                        }
+                    ),
                 label = { Text("Content") }
             )
-            Spacer(modifier = Modifier.height(16.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReadOnlyPickerField(
-                    value = startDateTime.format(DateFormatters.ISO_DATE),
-                    label = "Start Date",
-                    trailingIcon = Icons.Default.DateRange,
-                    trailingIconContentDescription = "Select Start Date",
-                    onClick = { activePicker = ActiveEntryPicker.START_DATE },
-                    modifier = Modifier.weight(1f)
-                )
-                ReadOnlyPickerField(
-                    value = startDateTime.format(DateFormatters.TIME_HM),
-                    label = "Start Time",
-                    trailingIcon = Icons.Default.Schedule,
-                    trailingIconContentDescription = "Select Start Time",
-                    onClick = { activePicker = ActiveEntryPicker.START_TIME },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
+            if (!isContentExpanded) {
+                Spacer(modifier = Modifier.height(16.dp))
 
-            val zoneDisplayText = remember(zoneId, activeZone, startDateTimeMillis) {
-                val formatted = TimeZoneUtils.formatZoneLabel(activeZone, startDateTimeMillis)
-                if (zoneId == null) "System ($formatted)" else formatted
-            }
-            val hasImageSummaryLabel = stringResource(R.string.edit_entry_has_image_summary)
-            val additionalOptionsSummary = remember(
-                startDateTime,
-                stopDateTime,
-                zoneDisplayText,
-                hasImage,
-                hasImageSummaryLabel
-            ) {
-                buildList {
-                    if (stopDateTime != null) {
-                        val formattedStop = if (stopDateTime.toLocalDate() == startDateTime.toLocalDate()) {
-                            stopDateTime.format(DateFormatters.TIME_HM)
-                        } else {
-                            "${stopDateTime.format(DateFormatters.ISO_DATE)} ${stopDateTime.format(DateFormatters.TIME_HM)}"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ReadOnlyPickerField(
+                        value = startDateTime.format(DateFormatters.ISO_DATE),
+                        label = "Start Date",
+                        trailingIcon = Icons.Default.DateRange,
+                        trailingIconContentDescription = "Select Start Date",
+                        onClick = { activePicker = ActiveEntryPicker.START_DATE },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ReadOnlyPickerField(
+                        value = startDateTime.format(DateFormatters.TIME_HM),
+                        label = "Start Time",
+                        trailingIcon = Icons.Default.Schedule,
+                        trailingIconContentDescription = "Select Start Time",
+                        onClick = { activePicker = ActiveEntryPicker.START_TIME },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val zoneDisplayText = remember(zoneId, activeZone, startDateTimeMillis) {
+                    val formatted = TimeZoneUtils.formatZoneLabel(activeZone, startDateTimeMillis)
+                    if (zoneId == null) "System ($formatted)" else formatted
+                }
+                val hasImageSummaryLabel = stringResource(R.string.edit_entry_has_image_summary)
+                val additionalOptionsSummary = remember(
+                    startDateTime,
+                    stopDateTime,
+                    zoneDisplayText,
+                    hasImage,
+                    hasImageSummaryLabel
+                ) {
+                    buildList {
+                        if (stopDateTime != null) {
+                            val formattedStop = if (stopDateTime.toLocalDate() == startDateTime.toLocalDate()) {
+                                stopDateTime.format(DateFormatters.TIME_HM)
+                            } else {
+                                "${stopDateTime.format(DateFormatters.ISO_DATE)} ${stopDateTime.format(DateFormatters.TIME_HM)}"
+                            }
+                            add(formattedStop)
                         }
-                        add(formattedStop)
-                    }
-                    add(zoneDisplayText)
-                    if (hasImage) {
-                        add(hasImageSummaryLabel)
-                    }
-                }.joinToString(" · ")
+                        add(zoneDisplayText)
+                        if (hasImage) {
+                            add(hasImageSummaryLabel)
+                        }
+                    }.joinToString(" · ")
+                }
+
+                AdditionalEntryOptionsSection(
+                    expanded = isAdditionalOptionsExpanded,
+                    summary = additionalOptionsSummary,
+                    stopDateText = stopDateTime?.format(DateFormatters.ISO_DATE) ?: "",
+                    stopTimeText = stopDateTime?.format(DateFormatters.TIME_HM) ?: "",
+                    zoneDisplayText = zoneDisplayText,
+                    hasImage = hasImage,
+                    onToggleExpanded = { isAdditionalOptionsExpanded = !isAdditionalOptionsExpanded },
+                    onSelectStopDate = { activePicker = ActiveEntryPicker.STOP_DATE },
+                    onSelectStopTime = { activePicker = ActiveEntryPicker.STOP_TIME },
+                    onClearStopDateTime = { viewModel.updateStopDateTime(null) },
+                    onSelectTimeZone = { activePicker = ActiveEntryPicker.TIME_ZONE },
+                    onHasImageChange = { viewModel.updateHasImage(it) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                EntryCategoriesSection(
+                    categories = allCategories,
+                    selectedCategoryIds = selectedCategoryIds,
+                    onToggleCategory = viewModel::toggleCategory,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-
-            AdditionalEntryOptionsSection(
-                expanded = isAdditionalOptionsExpanded,
-                summary = additionalOptionsSummary,
-                stopDateText = stopDateTime?.format(DateFormatters.ISO_DATE) ?: "",
-                stopTimeText = stopDateTime?.format(DateFormatters.TIME_HM) ?: "",
-                zoneDisplayText = zoneDisplayText,
-                hasImage = hasImage,
-                onToggleExpanded = { isAdditionalOptionsExpanded = !isAdditionalOptionsExpanded },
-                onSelectStopDate = { activePicker = ActiveEntryPicker.STOP_DATE },
-                onSelectStopTime = { activePicker = ActiveEntryPicker.STOP_TIME },
-                onClearStopDateTime = { viewModel.updateStopDateTime(null) },
-                onSelectTimeZone = { activePicker = ActiveEntryPicker.TIME_ZONE },
-                onHasImageChange = { viewModel.updateHasImage(it) },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            EntryCategoriesSection(
-                categories = allCategories,
-                selectedCategoryIds = selectedCategoryIds,
-                onToggleCategory = viewModel::toggleCategory,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }

@@ -67,6 +67,8 @@
     <string name="edit_entry_expand_options">Weitere Optionen ausklappen</string>
     <string name="edit_entry_collapse_options">Weitere Optionen einklappen</string>
     <string name="edit_entry_has_image_summary">Mit Bild</string>
+    <string name="edit_entry_expand_content">Textfeld vergrößern</string>
+    <string name="edit_entry_collapse_content">Textfeld auf Standardgröße zurücksetzen</string>
 
     <!-- Settings: Hybrid GPS Tracking -->
     <string name="gps_interval_label">GPS Abrufintervall: %1$d Minuten</string>

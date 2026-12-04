@@ -67,6 +67,8 @@
     <string name="edit_entry_expand_options">Expand additional options</string>
     <string name="edit_entry_collapse_options">Collapse additional options</string>
     <string name="edit_entry_has_image_summary">Has Image</string>
+    <string name="edit_entry_expand_content">Expand content editor</string>
+    <string name="edit_entry_collapse_content">Restore content editor size</string>
 
     <!-- Settings: Hybrid GPS Tracking -->
     <string name="gps_interval_label">GPS interval: %1$d min</string>

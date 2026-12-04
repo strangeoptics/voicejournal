@@ -7,7 +7,9 @@ import com.example.voicejournal.data.JournalBackupManager
 import com.example.voicejournal.data.JournalRepository
 import com.example.voicejournal.data.PendingSpeechQueue
 import com.example.voicejournal.data.SettingsRepository
+import com.example.voicejournal.util.GeminiDescriptionGenerator
 import com.example.voicejournal.util.HttpGoogleCloudSpeechClient
+import com.example.voicejournal.util.HybridGeminiDescriptionGenerator
 import com.example.voicejournal.worker.PendingSpeechProcessor
 import com.example.voicejournal.worker.RepositoryPendingSpeechEntrySink
 
@@ -83,5 +85,9 @@ object Injector {
                 ).also { pendingSpeechProcessorInstance = it }
             }
         }
+    }
+
+    fun provideGeminiDescriptionGenerator(): GeminiDescriptionGenerator {
+        return HybridGeminiDescriptionGenerator()
     }
 }

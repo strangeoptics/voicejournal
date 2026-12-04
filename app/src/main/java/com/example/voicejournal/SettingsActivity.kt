@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.voicejournal.data.GeminiProvider
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.ui.screens.SettingsScreen
 import com.example.voicejournal.ui.theme.VoicejournalTheme
@@ -47,6 +48,10 @@ class SettingsActivity : ComponentActivity() {
                 val isDeveloperModeEnabled by viewModel.isDeveloperModeEnabled.collectAsStateWithLifecycle()
                 val isQuickSettingsTileAdded by viewModel.isQuickSettingsTileAdded.collectAsStateWithLifecycle()
                 val mlKitModelUiState by viewModel.mlKitModelUiState.collectAsStateWithLifecycle()
+                val geminiProvider by viewModel.geminiProvider.collectAsStateWithLifecycle()
+                val geminiApiKey by viewModel.geminiApiKey.collectAsStateWithLifecycle()
+                val geminiIncludeContext by viewModel.geminiIncludeContext.collectAsStateWithLifecycle()
+                val geminiNanoModelUiState by viewModel.geminiNanoModelUiState.collectAsStateWithLifecycle()
 
                 val ipAddress = remember(isWebServerEnabled) {
                     getIpAddress(applicationContext) ?: "Unavailable"
@@ -122,6 +127,10 @@ class SettingsActivity : ComponentActivity() {
                     isDeveloperModeEnabled = isDeveloperModeEnabled,
                     isQuickSettingsTileAdded = isQuickSettingsTileAdded,
                     mlKitModelUiState = mlKitModelUiState,
+                    currentGeminiProvider = geminiProvider,
+                    currentGeminiApiKey = geminiApiKey,
+                    geminiIncludeContext = geminiIncludeContext,
+                    geminiNanoModelUiState = geminiNanoModelUiState,
                     onGpsEnableChanged = { enabled ->
                         if (!enabled) {
                             viewModel.saveGpsTrackingEnabled(false)
@@ -204,6 +213,11 @@ class SettingsActivity : ComponentActivity() {
                     },
                     onRefreshMlKitStatus = { viewModel.refreshMlKitModelStatus(force = true) },
                     onDownloadMlKitModel = viewModel::downloadMlKitModel,
+                    onGeminiProviderChanged = viewModel::saveGeminiProvider,
+                    onGeminiApiKeyChanged = viewModel::saveGeminiApiKey,
+                    onGeminiIncludeContextChanged = viewModel::saveGeminiIncludeContext,
+                    onRefreshGeminiNanoStatus = { viewModel.refreshGeminiNanoModelStatus(force = true) },
+                    onDownloadGeminiNanoModel = viewModel::downloadGeminiNanoModel,
                     onBackPressed = { finish() }
                 )
             }
@@ -214,6 +228,10 @@ class SettingsActivity : ComponentActivity() {
         super.onResume()
         if (viewModel.speechService.value == SpeechService.MLKIT_GENAI) {
             viewModel.refreshMlKitModelStatus(force = false)
+        }
+        val provider = viewModel.geminiProvider.value
+        if (provider == GeminiProvider.AUTO || provider == GeminiProvider.ON_DEVICE) {
+            viewModel.refreshGeminiNanoModelStatus(force = false)
         }
     }
 

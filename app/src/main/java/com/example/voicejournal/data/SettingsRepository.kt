@@ -32,6 +32,8 @@ class SettingsRepository(
         const val KEY_DEVELOPER_MODE_ENABLED = "developer_mode_enabled"
         const val KEY_SHOW_CATEGORY_TAGS = "show_category_tags"
         const val KEY_QS_TILE_ADDED = "qs_tile_added"
+        const val KEY_GEMINI_PROVIDER = "gemini_provider"
+        const val KEY_GEMINI_INCLUDE_CONTEXT = "gemini_include_context"
 
         const val DEFAULT_GPS_INTERVAL_MINUTES = LocationWorker.MIN_INTERVAL_MINUTES
         const val MIN_GPS_INTERVAL_MINUTES = LocationTrackingService.MIN_SERVICE_INTERVAL_MINUTES
@@ -100,6 +102,18 @@ class SettingsRepository(
     )
     val isQuickSettingsTileAdded: StateFlow<Boolean> = _isQuickSettingsTileAdded.asStateFlow()
 
+    private val _geminiProvider = MutableStateFlow(
+        GeminiProvider.fromPrefValue(sharedPreferences.getString(KEY_GEMINI_PROVIDER, GeminiProvider.AUTO.prefValue))
+    )
+    val geminiProvider: StateFlow<GeminiProvider> = _geminiProvider.asStateFlow()
+
+    val geminiApiKey: StateFlow<String> = SecureApiKeyStore.geminiApiKeyFlow
+
+    private val _geminiIncludeContext = MutableStateFlow(
+        sharedPreferences.getBoolean(KEY_GEMINI_INCLUDE_CONTEXT, true)
+    )
+    val geminiIncludeContext: StateFlow<Boolean> = _geminiIncludeContext.asStateFlow()
+
     // Held strongly on the singleton repository so SharedPreferences' WeakHashMap never drops it
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         when (key) {
@@ -135,11 +149,20 @@ class SettingsRepository(
             KEY_QS_TILE_ADDED -> {
                 _isQuickSettingsTileAdded.value = prefs.getBoolean(key, false)
             }
+            KEY_GEMINI_PROVIDER -> {
+                _geminiProvider.value = GeminiProvider.fromPrefValue(
+                    prefs.getString(key, GeminiProvider.AUTO.prefValue)
+                )
+            }
+            KEY_GEMINI_INCLUDE_CONTEXT -> {
+                _geminiIncludeContext.value = prefs.getBoolean(key, true)
+            }
         }
     }
 
     init {
         SecureApiKeyStore.getApiKey(appContext, sharedPreferences)
+        SecureApiKeyStore.getGeminiApiKey(appContext)
         sharedPreferences.registerOnSharedPreferenceChangeListener(prefsListener)
     }
 
@@ -217,5 +240,19 @@ class SettingsRepository(
         }
         _isQuickSettingsTileAdded.value = added
         sharedPreferences.edit { putBoolean(KEY_QS_TILE_ADDED, added) }
+    }
+
+    fun setGeminiProvider(provider: GeminiProvider) {
+        _geminiProvider.value = provider
+        sharedPreferences.edit { putString(KEY_GEMINI_PROVIDER, provider.prefValue) }
+    }
+
+    fun saveGeminiApiKey(apiKey: String) {
+        SecureApiKeyStore.saveGeminiApiKey(appContext, apiKey)
+    }
+
+    fun setGeminiIncludeContext(include: Boolean) {
+        _geminiIncludeContext.value = include
+        sharedPreferences.edit { putBoolean(KEY_GEMINI_INCLUDE_CONTEXT, include) }
     }
 }

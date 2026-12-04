@@ -138,4 +138,49 @@
     <string name="speech_error_mlkit_cancelled">Speech recognition cancelled</string>
     <string name="speech_error_mlkit_generic">ML Kit GenAI speech recognition error</string>
     <string name="speech_error_unknown">An unknown error occurred (%1$d)</string>
+
+    <!-- Gemini Description Feature (Edit Entry & Settings) -->
+    <string name="gemini_describe_action">Describe with Gemini</string>
+    <string name="gemini_sheet_title">Gemini Description</string>
+    <string name="gemini_sheet_selection_label">Selection: \"%1$s\"</string>
+    <string name="gemini_source_on_device">Gemini Nano (Offline)</string>
+    <string name="gemini_source_cloud">Gemini Cloud</string>
+    <string name="gemini_loading_message">Generating short description…</string>
+    <string name="gemini_draft_label">Description (editable)</string>
+    <string name="gemini_regenerate">Regenerate</string>
+    <string name="gemini_copy">Copy</string>
+    <string name="gemini_copied_toast">Description copied to clipboard</string>
+    <string name="gemini_insert_after_selection">Insert after selection</string>
+    <string name="gemini_choose_position">Choose position in text…</string>
+    <string name="gemini_placement_banner_title">Tap desired position in Content</string>
+    <string name="gemini_placement_insert_here">Insert here</string>
+    <string name="gemini_placement_edit">Edit</string>
+    <string name="gemini_placement_cancel">Cancel</string>
+    <string name="gemini_inserted_toast">Description inserted</string>
+    <string name="gemini_open_settings">Open Settings</string>
+    <string name="gemini_error_empty_selection">Please select a word or sentence first.</string>
+    <string name="gemini_error_missing_api_key">Gemini API key is missing in Settings.</string>
+    <string name="gemini_error_on_device_unavailable">Gemini Nano is unavailable on this device. Add a Gemini API key in Settings to use Cloud mode.</string>
+    <string name="gemini_error_on_device_downloadable">Gemini Nano model is not downloaded yet. Download it in Settings or add a Gemini API key.</string>
+    <string name="gemini_error_on_device_downloading">Gemini Nano model is currently downloading. Please try again shortly.</string>
+    <string name="gemini_error_on_device_quota">On-device AI quota temporarily reached. Please try again shortly.</string>
+    <string name="gemini_error_network">Network error while contacting Gemini. Please check your connection.</string>
+    <string name="gemini_error_invalid_api_key">Invalid Gemini API key. Please check it in Settings.</string>
+    <string name="gemini_error_rate_limited">Gemini API rate limit reached. Please wait a moment and try again.</string>
+    <string name="gemini_error_empty_response">Gemini returned an empty response. Please try again.</string>
+    <string name="gemini_error_generic">Could not generate description.</string>
+
+    <!-- Settings: Gemini -->
+    <string name="settings_gemini_section">Gemini Description (AI)</string>
+    <string name="settings_gemini_provider_auto">Automatic (On-Device → Cloud)</string>
+    <string name="settings_gemini_provider_on_device">Gemini Nano (Offline / On-Device)</string>
+    <string name="settings_gemini_provider_cloud">Gemini API (Cloud)</string>
+    <string name="settings_gemini_nano_card_title">Gemini Nano On-Device Model</string>
+    <string name="settings_gemini_nano_ready">Ready for offline descriptions (On-Device via AICore).</string>
+    <string name="settings_gemini_nano_downloadable">The on-device Gemini Nano model must be downloaded once via Wi-Fi.</string>
+    <string name="settings_gemini_nano_unavailable">Gemini Nano is not supported on this device.</string>
+    <string name="settings_gemini_api_key_label">Gemini API Key (AI Studio)</string>
+    <string name="settings_gemini_api_key_auto_hint">Optional in Automatic mode: used as Cloud fallback when Gemini Nano is unavailable.</string>
+    <string name="settings_gemini_include_context_title">Include surrounding context</string>
+    <string name="settings_gemini_include_context_hint">Sends a short snippet around the highlighted word to disambiguate meanings.</string>
 </resources>

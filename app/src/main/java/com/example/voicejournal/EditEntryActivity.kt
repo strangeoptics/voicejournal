@@ -1,6 +1,8 @@
 package com.example.voicejournal
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -41,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloseFullscreen
@@ -98,6 +101,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.di.Injector
+import com.example.voicejournal.ui.components.GeminiDescriptionBottomSheet
+import com.example.voicejournal.ui.components.GeminiPlacementBanner
 import com.example.voicejournal.ui.components.PublicIcon
 import com.example.voicejournal.ui.components.TimeZonePickerDialog
 import com.example.voicejournal.ui.theme.VoicejournalTheme
@@ -128,7 +133,8 @@ class EditEntryActivity : ComponentActivity() {
             Injector.provideJournalRepository(this),
             Injector.provideSettingsRepository(this),
             entryId,
-            initialCategoryId
+            initialCategoryId,
+            Injector.provideGeminiDescriptionGenerator()
         )
     }
 
@@ -247,6 +253,7 @@ fun EditEntryScreen(
     viewModel: EditEntryViewModel
 ) {
     val entryContent by viewModel.entryContent.collectAsStateWithLifecycle()
+    val geminiDescriptionState by viewModel.geminiDescriptionState.collectAsStateWithLifecycle()
     val hasImage by viewModel.hasImage.collectAsStateWithLifecycle()
     val startDateTimeMillis by viewModel.startDateTime.collectAsStateWithLifecycle()
     val stopDateTimeMillis by viewModel.stopDateTime.collectAsStateWithLifecycle()
@@ -331,6 +338,52 @@ fun EditEntryScreen(
         }
     )
 
+    val hasNonBlankSelection = remember(entryContent) {
+        val sel = entryContent.selection
+        if (sel.collapsed) {
+            false
+        } else {
+            val min = sel.min.coerceIn(0, entryContent.text.length)
+            val max = sel.max.coerceIn(min, entryContent.text.length)
+            max > min && entryContent.text.substring(min, max).isNotBlank()
+        }
+    }
+
+    val copyDescriptionToClipboard: (String) -> Unit = { textToCopy ->
+        val trimmed = textToCopy.trim()
+        if (trimmed.isNotEmpty()) {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Gemini Description", trimmed))
+            Toast.makeText(
+                context,
+                context.getString(R.string.gemini_copied_toast),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    GeminiDescriptionBottomSheet(
+        state = geminiDescriptionState,
+        onDraftChanged = viewModel::updateGeminiDraft,
+        onRegenerate = viewModel::regenerateGeminiDescription,
+        onCopy = copyDescriptionToClipboard,
+        onInsertAfterSelection = {
+            if (viewModel.insertGeminiDescriptionAfterSelection()) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.gemini_inserted_toast),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        },
+        onChoosePosition = viewModel::enterGeminiPlacementMode,
+        onOpenSettings = {
+            viewModel.dismissGeminiDescription()
+            context.startActivity(Intent(context, SettingsActivity::class.java))
+        },
+        onDismiss = viewModel::dismissGeminiDescription
+    )
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -341,6 +394,15 @@ fun EditEntryScreen(
                     }
                 },
                 actions = {
+                    if (hasNonBlankSelection && geminiDescriptionState is GeminiDescriptionUiState.Idle) {
+                        IconButton(onClick = viewModel::requestGeminiDescription) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = stringResource(R.string.gemini_describe_action),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(onClick = { isContentExpanded = !isContentExpanded }) {
                         Icon(
                             imageVector = if (isContentExpanded) {
@@ -395,6 +457,33 @@ fun EditEntryScreen(
         ) {
             val configuration = LocalConfiguration.current
             val screenHeight = configuration.screenHeightDp.dp
+
+            val placingState = geminiDescriptionState as? GeminiDescriptionUiState.Placing
+            AnimatedVisibility(
+                visible = placingState != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                placingState?.let { state ->
+                    GeminiPlacementBanner(
+                        state = state,
+                        onInsertHere = {
+                            if (viewModel.insertGeminiDescriptionAtCurrentSelection()) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.gemini_inserted_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onCopy = copyDescriptionToClipboard,
+                        onEdit = viewModel::returnToEditingGeminiDescription,
+                        onCancel = viewModel::dismissGeminiDescription,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = entryContent,
                 onValueChange = { viewModel.updateContent(it) },

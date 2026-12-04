@@ -24,6 +24,7 @@ object SecureApiKeyStore {
 
     const val SECURE_PREFS_NAME = "voice_journal_secure_prefs"
     private const val KEY_ENCRYPTED_API_KEY = "encrypted_google_cloud_api_key"
+    private const val KEY_ENCRYPTED_GEMINI_API_KEY = "encrypted_gemini_api_key"
     private const val LEGACY_PLAINTEXT_KEY = "google_cloud_api_key"
 
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -34,8 +35,12 @@ object SecureApiKeyStore {
 
     private val lock = Any()
     private var initialized = false
+    private var geminiInitialized = false
     private val _apiKeyFlow = MutableStateFlow("")
     val apiKeyFlow: StateFlow<String> = _apiKeyFlow.asStateFlow()
+
+    private val _geminiApiKeyFlow = MutableStateFlow("")
+    val geminiApiKeyFlow: StateFlow<String> = _geminiApiKeyFlow.asStateFlow()
 
     fun getApiKey(context: Context, legacyPrefs: SharedPreferences? = null): String {
         ensureInitialized(context.applicationContext, legacyPrefs)
@@ -67,6 +72,33 @@ object SecureApiKeyStore {
                 initialized = true
             } catch (e: Exception) {
                 Log.e("SecureApiKeyStore", "Failed to encrypt API key", e)
+            }
+        }
+    }
+
+    fun getGeminiApiKey(context: Context): String {
+        ensureGeminiInitialized(context.applicationContext)
+        return _geminiApiKeyFlow.value
+    }
+
+    fun saveGeminiApiKey(context: Context, apiKey: String) {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            val securePrefs = appContext.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+            if (apiKey.isBlank()) {
+                securePrefs.edit { remove(KEY_ENCRYPTED_GEMINI_API_KEY) }
+                _geminiApiKeyFlow.value = ""
+                geminiInitialized = true
+                return
+            }
+
+            try {
+                val encryptedPayload = encrypt(apiKey)
+                securePrefs.edit { putString(KEY_ENCRYPTED_GEMINI_API_KEY, encryptedPayload) }
+                _geminiApiKeyFlow.value = apiKey
+                geminiInitialized = true
+            } catch (e: Exception) {
+                Log.e("SecureApiKeyStore", "Failed to encrypt Gemini API key", e)
             }
         }
     }
@@ -111,6 +143,28 @@ object SecureApiKeyStore {
                 ""
             }
             initialized = true
+        }
+    }
+
+    private fun ensureGeminiInitialized(appContext: Context) {
+        synchronized(lock) {
+            if (geminiInitialized) {
+                return
+            }
+            val securePrefs = appContext.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+            val storedPayload = securePrefs.getString(KEY_ENCRYPTED_GEMINI_API_KEY, null)
+            _geminiApiKeyFlow.value = if (!storedPayload.isNullOrBlank()) {
+                try {
+                    decrypt(storedPayload)
+                } catch (e: Exception) {
+                    Log.w("SecureApiKeyStore", "Failed to decrypt stored Gemini API key; clearing invalid entry", e)
+                    securePrefs.edit { remove(KEY_ENCRYPTED_GEMINI_API_KEY) }
+                    ""
+                }
+            } else {
+                ""
+            }
+            geminiInitialized = true
         }
     }
 

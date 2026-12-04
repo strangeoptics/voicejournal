@@ -138,4 +138,49 @@
     <string name="speech_error_mlkit_cancelled">Spracherkennung abgebrochen</string>
     <string name="speech_error_mlkit_generic">Fehler bei ML Kit GenAI Spracherkennung</string>
     <string name="speech_error_unknown">Ein unbekannter Fehler ist aufgetreten (%1$d)</string>
+
+    <!-- Gemini Description Feature (Edit Entry & Settings) -->
+    <string name="gemini_describe_action">Mit Gemini beschreiben</string>
+    <string name="gemini_sheet_title">Gemini-Beschreibung</string>
+    <string name="gemini_sheet_selection_label">Markierung: „%1$s“</string>
+    <string name="gemini_source_on_device">Gemini Nano (Offline)</string>
+    <string name="gemini_source_cloud">Gemini Cloud</string>
+    <string name="gemini_loading_message">Kurze Beschreibung wird erstellt…</string>
+    <string name="gemini_draft_label">Beschreibung (bearbeitbar)</string>
+    <string name="gemini_regenerate">Neu generieren</string>
+    <string name="gemini_copy">Kopieren</string>
+    <string name="gemini_copied_toast">Beschreibung in die Zwischenablage kopiert</string>
+    <string name="gemini_insert_after_selection">Hinter Markierung einfügen</string>
+    <string name="gemini_choose_position">Stelle im Text wählen…</string>
+    <string name="gemini_placement_banner_title">Tippe im Text auf die gewünschte Stelle</string>
+    <string name="gemini_placement_insert_here">Hier einfügen</string>
+    <string name="gemini_placement_edit">Bearbeiten</string>
+    <string name="gemini_placement_cancel">Abbrechen</string>
+    <string name="gemini_inserted_toast">Beschreibung eingefügt</string>
+    <string name="gemini_open_settings">Einstellungen öffnen</string>
+    <string name="gemini_error_empty_selection">Bitte zuerst ein Wort oder einen Satz markieren.</string>
+    <string name="gemini_error_missing_api_key">Gemini-API-Key fehlt in den Einstellungen.</string>
+    <string name="gemini_error_on_device_unavailable">Gemini Nano ist auf diesem Gerät nicht verfügbar. Hinterlege in den Einstellungen einen Gemini-API-Key für den Cloud-Fallback.</string>
+    <string name="gemini_error_on_device_downloadable">Das Gemini-Nano-Modell wurde noch nicht heruntergeladen. Lade es in den Einstellungen oder hinterlege einen Gemini-API-Key.</string>
+    <string name="gemini_error_on_device_downloading">Das Gemini-Nano-Modell wird gerade heruntergeladen. Bitte versuche es gleich erneut.</string>
+    <string name="gemini_error_on_device_quota">Das On-Device-KI-Kontingent wurde vorübergehend erreicht. Bitte kurz warten.</string>
+    <string name="gemini_error_network">Netzwerkfehler bei Gemini. Bitte Verbindung prüfen.</string>
+    <string name="gemini_error_invalid_api_key">Ungültiger Gemini-API-Key. Bitte in den Einstellungen prüfen.</string>
+    <string name="gemini_error_rate_limited">Gemini-API-Limit erreicht. Bitte kurz warten und erneut versuchen.</string>
+    <string name="gemini_error_empty_response">Gemini hat keine Antwort geliefert. Bitte erneut versuchen.</string>
+    <string name="gemini_error_generic">Beschreibung konnte nicht erstellt werden.</string>
+
+    <!-- Settings: Gemini -->
+    <string name="settings_gemini_section">Gemini-Beschreibung (KI)</string>
+    <string name="settings_gemini_provider_auto">Automatisch (On-Device → Cloud)</string>
+    <string name="settings_gemini_provider_on_device">Gemini Nano (Offline / On-Device)</string>
+    <string name="settings_gemini_provider_cloud">Gemini API (Cloud)</string>
+    <string name="settings_gemini_nano_card_title">Gemini Nano Offline-Modell</string>
+    <string name="settings_gemini_nano_ready">Bereit für Offline-Beschreibungen (On-Device über AICore).</string>
+    <string name="settings_gemini_nano_downloadable">Das Gemini-Nano-Modell muss einmalig per WLAN heruntergeladen werden.</string>
+    <string name="settings_gemini_nano_unavailable">Gemini Nano wird auf diesem Gerät nicht unterstützt.</string>
+    <string name="settings_gemini_api_key_label">Gemini API Key (AI Studio)</string>
+    <string name="settings_gemini_api_key_auto_hint">Optional im Automatik-Modus: wird als Cloud-Fallback genutzt, wenn Gemini Nano nicht verfügbar ist.</string>
+    <string name="settings_gemini_include_context_title">Umgebenden Kontext mitsenden</string>
+    <string name="settings_gemini_include_context_hint">Sendet einen kurzen Ausschnitt rund um die Markierung, um mehrdeutige Begriffe eindeutig zuzuordnen.</string>
 </resources>

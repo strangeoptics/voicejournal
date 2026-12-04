@@ -56,6 +56,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.voicejournal.MlKitModelUiState
 import com.example.voicejournal.R
+import com.example.voicejournal.data.GeminiProvider
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.ui.theme.VoicejournalTheme
@@ -80,6 +81,10 @@ fun SettingsScreen(
     isDeveloperModeEnabled: Boolean,
     isQuickSettingsTileAdded: Boolean = false,
     mlKitModelUiState: MlKitModelUiState = MlKitModelUiState.Checking,
+    currentGeminiProvider: GeminiProvider = GeminiProvider.AUTO,
+    currentGeminiApiKey: String = "",
+    geminiIncludeContext: Boolean = true,
+    geminiNanoModelUiState: MlKitModelUiState = MlKitModelUiState.Checking,
     onGpsEnableChanged: (Boolean) -> Unit,
     onWebServerEnableChanged: (Boolean) -> Unit,
     onGpsIntervalChanged: (Int) -> Unit,
@@ -94,10 +99,17 @@ fun SettingsScreen(
     onAddQuickSettingsTileClicked: () -> Unit = {},
     onRefreshMlKitStatus: () -> Unit = {},
     onDownloadMlKitModel: () -> Unit = {},
+    onGeminiProviderChanged: (GeminiProvider) -> Unit = {},
+    onGeminiApiKeyChanged: (String) -> Unit = {},
+    onGeminiIncludeContextChanged: (Boolean) -> Unit = {},
+    onRefreshGeminiNanoStatus: () -> Unit = {},
+    onDownloadGeminiNanoModel: () -> Unit = {},
     onBackPressed: () -> Unit
 ) {
     var apiKey by remember(currentApiKey) { mutableStateOf(currentApiKey) }
     var isApiKeyVisible by rememberSaveable { mutableStateOf(false) }
+    var geminiApiKey by remember(currentGeminiApiKey) { mutableStateOf(currentGeminiApiKey) }
+    var isGeminiApiKeyVisible by rememberSaveable { mutableStateOf(false) }
     var truncationLengthState by rememberSaveable(truncationLength) { mutableStateOf(truncationLength.toString()) }
 
     val minGpsMinutes = SettingsRepository.MIN_GPS_INTERVAL_MINUTES
@@ -533,6 +545,196 @@ fun SettingsScreen(
                         },
                         valueRange = 500f..5000f,
                         steps = 89
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Text(
+                    text = stringResource(R.string.settings_gemini_section),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Column(Modifier.selectableGroup()) {
+                    GeminiProvider.entries.forEach { provider ->
+                        val providerLabel = when (provider) {
+                            GeminiProvider.AUTO -> stringResource(R.string.settings_gemini_provider_auto)
+                            GeminiProvider.ON_DEVICE -> stringResource(R.string.settings_gemini_provider_on_device)
+                            GeminiProvider.CLOUD -> stringResource(R.string.settings_gemini_provider_cloud)
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .selectable(
+                                    selected = (currentGeminiProvider == provider),
+                                    onClick = { onGeminiProviderChanged(provider) },
+                                    role = Role.RadioButton
+                                )
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = (currentGeminiProvider == provider),
+                                onClick = null
+                            )
+                            Text(
+                                text = providerLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(start = 16.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (currentGeminiProvider == GeminiProvider.AUTO ||
+                    currentGeminiProvider == GeminiProvider.ON_DEVICE
+                ) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_gemini_nano_card_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            when (geminiNanoModelUiState) {
+                                MlKitModelUiState.Checking -> {
+                                    Text(
+                                        text = "Modellstatus wird geprüft…",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                MlKitModelUiState.Available -> {
+                                    Text(
+                                        text = stringResource(R.string.settings_gemini_nano_ready),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                MlKitModelUiState.Downloadable -> {
+                                    Text(
+                                        text = stringResource(R.string.settings_gemini_nano_downloadable),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                                is MlKitModelUiState.Downloading -> {
+                                    val progressText = formatMlKitDownloadProgress(
+                                        bytesDownloaded = geminiNanoModelUiState.bytesDownloaded,
+                                        totalBytes = geminiNanoModelUiState.totalBytes
+                                    )
+                                    Text(
+                                        text = progressText,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (geminiNanoModelUiState.totalBytes > 0L) {
+                                        val progress = (geminiNanoModelUiState.bytesDownloaded.toFloat() /
+                                            geminiNanoModelUiState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                        LinearProgressIndicator(
+                                            progress = { progress },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                                MlKitModelUiState.Unavailable -> {
+                                    Text(
+                                        text = stringResource(R.string.settings_gemini_nano_unavailable),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                is MlKitModelUiState.Error -> {
+                                    Text(
+                                        text = geminiNanoModelUiState.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+
+                            if (geminiNanoModelUiState !is MlKitModelUiState.Checking) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (geminiNanoModelUiState is MlKitModelUiState.Downloadable ||
+                                        geminiNanoModelUiState is MlKitModelUiState.Error
+                                    ) {
+                                        Button(onClick = onDownloadGeminiNanoModel) {
+                                            Text("Modell herunterladen")
+                                        }
+                                    }
+                                    OutlinedButton(onClick = onRefreshGeminiNanoStatus) {
+                                        Text("Status prüfen")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (currentGeminiProvider == GeminiProvider.AUTO ||
+                    currentGeminiProvider == GeminiProvider.CLOUD
+                ) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(stringResource(R.string.settings_gemini_api_key_label))
+                    if (currentGeminiProvider == GeminiProvider.AUTO) {
+                        Text(
+                            text = stringResource(R.string.settings_gemini_api_key_auto_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                        )
+                    }
+                    TextField(
+                        value = geminiApiKey,
+                        onValueChange = {
+                            geminiApiKey = it
+                            onGeminiApiKeyChanged(it)
+                        },
+                        singleLine = true,
+                        visualTransformation = if (isGeminiApiKeyVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false
+                        ),
+                        trailingIcon = {
+                            TextButton(onClick = { isGeminiApiKeyVisible = !isGeminiApiKeyVisible }) {
+                                Text(if (isGeminiApiKeyVisible) "Verbergen" else "Anzeigen")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(stringResource(R.string.settings_gemini_include_context_title))
+                        Text(
+                            text = stringResource(R.string.settings_gemini_include_context_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = geminiIncludeContext,
+                        onCheckedChange = onGeminiIncludeContextChanged
                     )
                 }
             }

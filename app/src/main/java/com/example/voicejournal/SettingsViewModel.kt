@@ -4,13 +4,16 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.voicejournal.data.GeminiProvider
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.di.Injector
 import com.example.voicejournal.util.DefaultMlKitGenAiSpeechClient
+import com.example.voicejournal.util.DefaultMlKitPromptClient
 import com.example.voicejournal.util.MlKitDownloadEvent
 import com.example.voicejournal.util.MlKitGenAiSpeechClient
 import com.example.voicejournal.util.MlKitModelStatus
+import com.example.voicejournal.util.MlKitPromptClient
 import com.example.voicejournal.worker.PendingSpeechRetryWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -18,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,9 +43,23 @@ sealed class MlKitModelUiState {
 
 internal class MlKitModelStateController(
     private val scope: CoroutineScope,
-    private val mlKitSpeechClient: MlKitGenAiSpeechClient,
+    private val checkStatusAction: suspend () -> MlKitModelStatus,
+    private val downloadModelAction: () -> Flow<MlKitDownloadEvent>,
+    private val closeAction: () -> Unit,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
+    constructor(
+        scope: CoroutineScope,
+        mlKitSpeechClient: MlKitGenAiSpeechClient,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    ) : this(
+        scope = scope,
+        checkStatusAction = { mlKitSpeechClient.checkStatus() },
+        downloadModelAction = { mlKitSpeechClient.downloadModel() },
+        closeAction = { mlKitSpeechClient.close() },
+        ioDispatcher = ioDispatcher
+    )
+
     private val _uiState = MutableStateFlow<MlKitModelUiState>(MlKitModelUiState.Checking)
     val uiState: StateFlow<MlKitModelUiState> = _uiState.asStateFlow()
 
@@ -62,7 +80,7 @@ internal class MlKitModelStateController(
             statusJob = scope.launch(ioDispatcher) {
                 _uiState.value = MlKitModelUiState.Checking
                 try {
-                    when (mlKitSpeechClient.checkStatus()) {
+                    when (checkStatusAction()) {
                         MlKitModelStatus.AVAILABLE -> {
                             _uiState.value = MlKitModelUiState.Available
                         }
@@ -111,7 +129,7 @@ internal class MlKitModelStateController(
                 var totalBytes = 0L
                 _uiState.value = MlKitModelUiState.Downloading()
                 try {
-                    mlKitSpeechClient.downloadModel().collect { event ->
+                    downloadModelAction().collect { event ->
                         when (event) {
                             is MlKitDownloadEvent.Started -> {
                                 totalBytes = event.bytesToDownload
@@ -137,7 +155,7 @@ internal class MlKitModelStateController(
                     // If the download flow ends without a terminal Completed/Failed event,
                     // re-query AICore status so the UI never stays stuck in Downloading.
                     if (_uiState.value is MlKitModelUiState.Downloading) {
-                        _uiState.value = when (mlKitSpeechClient.checkStatus()) {
+                        _uiState.value = when (checkStatusAction()) {
                             MlKitModelStatus.AVAILABLE -> MlKitModelUiState.Available
                             MlKitModelStatus.DOWNLOADABLE -> MlKitModelUiState.Downloadable
                             MlKitModelStatus.DOWNLOADING -> MlKitModelUiState.Downloading()
@@ -162,14 +180,15 @@ internal class MlKitModelStateController(
             downloadJob?.cancel()
             downloadJob = null
         }
-        mlKitSpeechClient.close()
+        closeAction()
     }
 }
 
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val applicationContext: Context,
-    mlKitSpeechClient: MlKitGenAiSpeechClient = DefaultMlKitGenAiSpeechClient()
+    mlKitSpeechClient: MlKitGenAiSpeechClient = DefaultMlKitGenAiSpeechClient(),
+    mlKitPromptClient: MlKitPromptClient = DefaultMlKitPromptClient()
 ) : ViewModel() {
 
     val isGpsTrackingEnabled: StateFlow<Boolean> = settingsRepository.isGpsTrackingEnabled
@@ -183,6 +202,9 @@ class SettingsViewModel(
     val truncationLength: StateFlow<Int> = settingsRepository.truncationLength
     val isDeveloperModeEnabled: StateFlow<Boolean> = settingsRepository.isDeveloperModeEnabled
     val isQuickSettingsTileAdded: StateFlow<Boolean> = settingsRepository.isQuickSettingsTileAdded
+    val geminiProvider: StateFlow<GeminiProvider> = settingsRepository.geminiProvider
+    val geminiApiKey: StateFlow<String> = settingsRepository.geminiApiKey
+    val geminiIncludeContext: StateFlow<Boolean> = settingsRepository.geminiIncludeContext
 
     private val mlKitModelController = MlKitModelStateController(
         scope = viewModelScope,
@@ -190,9 +212,20 @@ class SettingsViewModel(
     )
     val mlKitModelUiState: StateFlow<MlKitModelUiState> = mlKitModelController.uiState
 
+    private val geminiNanoModelController = MlKitModelStateController(
+        scope = viewModelScope,
+        checkStatusAction = { mlKitPromptClient.checkStatus() },
+        downloadModelAction = { mlKitPromptClient.downloadModel() },
+        closeAction = { mlKitPromptClient.close() }
+    )
+    val geminiNanoModelUiState: StateFlow<MlKitModelUiState> = geminiNanoModelController.uiState
+
     init {
         if (speechService.value == SpeechService.MLKIT_GENAI) {
             refreshMlKitModelStatus()
+        }
+        if (geminiProvider.value == GeminiProvider.AUTO || geminiProvider.value == GeminiProvider.ON_DEVICE) {
+            refreshGeminiNanoModelStatus()
         }
     }
 
@@ -238,8 +271,32 @@ class SettingsViewModel(
         mlKitModelController.download()
     }
 
+    fun saveGeminiProvider(provider: GeminiProvider) {
+        settingsRepository.setGeminiProvider(provider)
+        if (provider == GeminiProvider.AUTO || provider == GeminiProvider.ON_DEVICE) {
+            refreshGeminiNanoModelStatus()
+        }
+    }
+
+    fun saveGeminiApiKey(apiKey: String) {
+        settingsRepository.saveGeminiApiKey(apiKey)
+    }
+
+    fun saveGeminiIncludeContext(include: Boolean) {
+        settingsRepository.setGeminiIncludeContext(include)
+    }
+
+    fun refreshGeminiNanoModelStatus(force: Boolean = false) {
+        geminiNanoModelController.refresh(force = force)
+    }
+
+    fun downloadGeminiNanoModel() {
+        geminiNanoModelController.download()
+    }
+
     override fun onCleared() {
         mlKitModelController.close()
+        geminiNanoModelController.close()
         super.onCleared()
     }
 

@@ -7,12 +7,21 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GeminiProvider
 import com.example.voicejournal.data.JournalConstants
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalRepository
 import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.SpeechService
+import com.example.voicejournal.util.DescriptionSource
+import com.example.voicejournal.util.GeminiDescriptionGenerator
+import com.example.voicejournal.util.GeminiDescriptionResult
+import com.example.voicejournal.util.GeminiErrorKind
+import com.example.voicejournal.util.GeminiPromptBuilder
+import com.example.voicejournal.util.HybridGeminiDescriptionGenerator
 import com.example.voicejournal.util.TimeZoneUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,14 +34,52 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 
+sealed interface GeminiDescriptionUiState {
+    data object Idle : GeminiDescriptionUiState
+
+    data class Loading(
+        val selectedText: String,
+        val selectionRange: TextRange,
+        val surroundingContext: String?
+    ) : GeminiDescriptionUiState
+
+    data class Editing(
+        val selectedText: String,
+        val selectionRange: TextRange,
+        val surroundingContext: String?,
+        val draftText: String,
+        val source: DescriptionSource
+    ) : GeminiDescriptionUiState
+
+    data class Placing(
+        val selectedText: String,
+        val selectionRange: TextRange,
+        val surroundingContext: String?,
+        val textToInsert: String,
+        val source: DescriptionSource
+    ) : GeminiDescriptionUiState
+
+    data class Error(
+        val selectedText: String,
+        val selectionRange: TextRange,
+        val surroundingContext: String?,
+        val kind: GeminiErrorKind,
+        val detail: String? = null
+    ) : GeminiDescriptionUiState
+}
+
 class EditEntryViewModel(
     private val repository: JournalRepository,
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     private val entryId: UUID?,
-    private val initialCategoryId: Int?
+    private val initialCategoryId: Int?,
+    private val descriptionGenerator: GeminiDescriptionGenerator = HybridGeminiDescriptionGenerator()
 ) : ViewModel() {
 
     companion object {
+        private val NO_LEADING_SPACE_AFTER = setOf('(', '[', '{', '"', '„', '‚', '«', '\'', '/', '-')
+        private val NO_TRAILING_SPACE_BEFORE = setOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '“', '‘', '»', '\'')
+
         internal fun mergeDictatedText(
             current: TextFieldValue,
             recognizedText: String
@@ -66,6 +113,65 @@ class EditEntryViewModel(
 
             return TextFieldValue(text = newText, selection = TextRange(newCursorPos))
         }
+
+        internal fun insertDescriptionAtSelection(
+            current: TextFieldValue,
+            description: String
+        ): TextFieldValue {
+            val trimmed = description.trim()
+            if (trimmed.isEmpty()) return current
+
+            val originalText = current.text
+            val selMin = current.selection.min.coerceIn(0, originalText.length)
+            val selMax = current.selection.max.coerceIn(selMin, originalText.length)
+
+            val charBefore = if (selMin > 0) originalText[selMin - 1] else null
+            val charAfter = if (selMax < originalText.length) originalText[selMax] else null
+
+            val needsLeadingSpace = charBefore != null &&
+                !charBefore.isWhitespace() &&
+                charBefore !in NO_LEADING_SPACE_AFTER
+
+            val needsTrailingSpace = charAfter != null &&
+                !charAfter.isWhitespace() &&
+                charAfter !in NO_TRAILING_SPACE_BEFORE
+
+            val prefix = if (needsLeadingSpace) " " else ""
+            val suffix = if (needsTrailingSpace) " " else ""
+            val insertion = "$prefix$trimmed$suffix"
+
+            val newText = originalText.replaceRange(selMin, selMax, insertion)
+            val newCursorPos = selMin + prefix.length + trimmed.length
+            return TextFieldValue(text = newText, selection = TextRange(newCursorPos))
+        }
+
+        internal fun insertDescriptionAfterRange(
+            current: TextFieldValue,
+            originalSelection: TextRange,
+            description: String
+        ): TextFieldValue {
+            val trimmed = description.trim()
+            if (trimmed.isEmpty()) return current
+
+            val originalText = current.text
+            val insertPos = originalSelection.max.coerceIn(0, originalText.length)
+            val atEndOfLine = insertPos == originalText.length || originalText[insertPos] == '\n'
+
+            return if (atEndOfLine) {
+                val prefix = if (insertPos > 0 && originalText[insertPos - 1] != '\n') "\n" else ""
+                val insertion = "$prefix$trimmed"
+                val newText = originalText.replaceRange(insertPos, insertPos, insertion)
+                TextFieldValue(
+                    text = newText,
+                    selection = TextRange(insertPos + insertion.length)
+                )
+            } else {
+                insertDescriptionAtSelection(
+                    current = current.copy(selection = TextRange(insertPos)),
+                    description = trimmed
+                )
+            }
+        }
     }
 
     private val _entry = MutableStateFlow<EntryWithCategories?>(null)
@@ -79,10 +185,19 @@ class EditEntryViewModel(
     val maxRecordingTime: StateFlow<Int> = settingsRepository.maxRecordingTime
     val silenceThreshold: StateFlow<Int> = settingsRepository.silenceThreshold
     val silenceTimeRequired: StateFlow<Int> = settingsRepository.silenceTimeRequired
+    val geminiProvider: StateFlow<GeminiProvider> = settingsRepository.geminiProvider
 
     // Form States
     private val _entryContent = MutableStateFlow(TextFieldValue(""))
     val entryContent: StateFlow<TextFieldValue> = _entryContent.asStateFlow()
+
+    private val _geminiDescriptionState = MutableStateFlow<GeminiDescriptionUiState>(
+        GeminiDescriptionUiState.Idle
+    )
+    val geminiDescriptionState: StateFlow<GeminiDescriptionUiState> =
+        _geminiDescriptionState.asStateFlow()
+
+    private var geminiDescriptionJob: Job? = null
 
     private val _hasImage = MutableStateFlow(false)
     val hasImage: StateFlow<Boolean> = _hasImage.asStateFlow()
@@ -178,6 +293,185 @@ class EditEntryViewModel(
         _entryContent.value = mergeDictatedText(_entryContent.value, recognizedText)
     }
 
+    fun requestGeminiDescription() {
+        val current = _entryContent.value
+        val fullText = current.text
+        val selMin = current.selection.min.coerceIn(0, fullText.length)
+        val selMax = current.selection.max.coerceIn(selMin, fullText.length)
+        if (selMax <= selMin) return
+
+        val selectedText = fullText.substring(selMin, selMax).trim()
+        if (selectedText.isEmpty()) return
+
+        val selectionRange = TextRange(selMin, selMax)
+        val surroundingContext = if (settingsRepository.geminiIncludeContext.value) {
+            GeminiPromptBuilder.extractSurroundingContext(
+                fullText = fullText,
+                selectionStart = selMin,
+                selectionEnd = selMax
+            )
+        } else {
+            null
+        }
+
+        launchGeminiDescription(
+            selectedText = selectedText,
+            selectionRange = selectionRange,
+            surroundingContext = surroundingContext
+        )
+    }
+
+    fun regenerateGeminiDescription() {
+        val currentState = _geminiDescriptionState.value
+        val (selectedText, selectionRange, surroundingContext) = when (currentState) {
+            is GeminiDescriptionUiState.Editing -> Triple(
+                currentState.selectedText,
+                currentState.selectionRange,
+                currentState.surroundingContext
+            )
+            is GeminiDescriptionUiState.Error -> Triple(
+                currentState.selectedText,
+                currentState.selectionRange,
+                currentState.surroundingContext
+            )
+            is GeminiDescriptionUiState.Placing -> Triple(
+                currentState.selectedText,
+                currentState.selectionRange,
+                currentState.surroundingContext
+            )
+            else -> return
+        }
+        launchGeminiDescription(
+            selectedText = selectedText,
+            selectionRange = selectionRange,
+            surroundingContext = surroundingContext
+        )
+    }
+
+    private fun launchGeminiDescription(
+        selectedText: String,
+        selectionRange: TextRange,
+        surroundingContext: String?
+    ) {
+        geminiDescriptionJob?.cancel()
+        _geminiDescriptionState.value = GeminiDescriptionUiState.Loading(
+            selectedText = selectedText,
+            selectionRange = selectionRange,
+            surroundingContext = surroundingContext
+        )
+
+        val provider = settingsRepository.geminiProvider.value
+        val apiKey = settingsRepository.geminiApiKey.value
+
+        geminiDescriptionJob = viewModelScope.launch {
+            try {
+                val result = descriptionGenerator.generateDescription(
+                    selectedText = selectedText,
+                    surroundingContext = surroundingContext,
+                    provider = provider,
+                    apiKey = apiKey
+                )
+                _geminiDescriptionState.value = when (result) {
+                    is GeminiDescriptionResult.Success -> GeminiDescriptionUiState.Editing(
+                        selectedText = selectedText,
+                        selectionRange = selectionRange,
+                        surroundingContext = surroundingContext,
+                        draftText = result.text,
+                        source = result.source
+                    )
+                    is GeminiDescriptionResult.Error -> GeminiDescriptionUiState.Error(
+                        selectedText = selectedText,
+                        selectionRange = selectionRange,
+                        surroundingContext = surroundingContext,
+                        kind = result.kind,
+                        detail = result.detail
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _geminiDescriptionState.value = GeminiDescriptionUiState.Error(
+                    selectedText = selectedText,
+                    selectionRange = selectionRange,
+                    surroundingContext = surroundingContext,
+                    kind = GeminiErrorKind.GENERIC,
+                    detail = e.localizedMessage
+                )
+            }
+        }
+    }
+
+    fun updateGeminiDraft(newDraft: String) {
+        val currentState = _geminiDescriptionState.value
+        if (currentState is GeminiDescriptionUiState.Editing) {
+            _geminiDescriptionState.value = currentState.copy(draftText = newDraft)
+        }
+    }
+
+    fun enterGeminiPlacementMode() {
+        val currentState = _geminiDescriptionState.value
+        if (currentState is GeminiDescriptionUiState.Editing && currentState.draftText.isNotBlank()) {
+            _geminiDescriptionState.value = GeminiDescriptionUiState.Placing(
+                selectedText = currentState.selectedText,
+                selectionRange = currentState.selectionRange,
+                surroundingContext = currentState.surroundingContext,
+                textToInsert = currentState.draftText,
+                source = currentState.source
+            )
+            // Collapse selection to end of the originally highlighted phrase so the user can
+            // either tap immediately on a new target position or insert right away.
+            val currentContent = _entryContent.value
+            val cursorPos = currentState.selectionRange.max.coerceIn(0, currentContent.text.length)
+            _entryContent.value = currentContent.copy(selection = TextRange(cursorPos))
+        }
+    }
+
+    fun returnToEditingGeminiDescription() {
+        val currentState = _geminiDescriptionState.value
+        if (currentState is GeminiDescriptionUiState.Placing) {
+            _geminiDescriptionState.value = GeminiDescriptionUiState.Editing(
+                selectedText = currentState.selectedText,
+                selectionRange = currentState.selectionRange,
+                surroundingContext = currentState.surroundingContext,
+                draftText = currentState.textToInsert,
+                source = currentState.source
+            )
+        }
+    }
+
+    fun insertGeminiDescriptionAfterSelection(): Boolean {
+        val currentState = _geminiDescriptionState.value
+        if (currentState !is GeminiDescriptionUiState.Editing) return false
+        if (currentState.draftText.isBlank()) return false
+
+        _entryContent.value = insertDescriptionAfterRange(
+            current = _entryContent.value,
+            originalSelection = currentState.selectionRange,
+            description = currentState.draftText
+        )
+        _geminiDescriptionState.value = GeminiDescriptionUiState.Idle
+        return true
+    }
+
+    fun insertGeminiDescriptionAtCurrentSelection(): Boolean {
+        val currentState = _geminiDescriptionState.value
+        if (currentState !is GeminiDescriptionUiState.Placing) return false
+        if (currentState.textToInsert.isBlank()) return false
+
+        _entryContent.value = insertDescriptionAtSelection(
+            current = _entryContent.value,
+            description = currentState.textToInsert
+        )
+        _geminiDescriptionState.value = GeminiDescriptionUiState.Idle
+        return true
+    }
+
+    fun dismissGeminiDescription() {
+        geminiDescriptionJob?.cancel()
+        geminiDescriptionJob = null
+        _geminiDescriptionState.value = GeminiDescriptionUiState.Idle
+    }
+
     fun updateHasImage(hasImage: Boolean) {
         _hasImage.value = hasImage
     }
@@ -244,18 +538,31 @@ class EditEntryViewModel(
             }
         }
     }
+
+    override fun onCleared() {
+        geminiDescriptionJob?.cancel()
+        descriptionGenerator.close()
+        super.onCleared()
+    }
 }
 
 class EditEntryViewModelFactory(
     private val repository: JournalRepository,
     private val settingsRepository: SettingsRepository,
     private val entryId: UUID?,
-    private val initialCategoryId: Int?
+    private val initialCategoryId: Int?,
+    private val descriptionGenerator: GeminiDescriptionGenerator = HybridGeminiDescriptionGenerator()
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(EditEntryViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return EditEntryViewModel(repository, settingsRepository, entryId, initialCategoryId) as T
+            return EditEntryViewModel(
+                repository = repository,
+                settingsRepository = settingsRepository,
+                entryId = entryId,
+                initialCategoryId = initialCategoryId,
+                descriptionGenerator = descriptionGenerator
+            ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")
     }

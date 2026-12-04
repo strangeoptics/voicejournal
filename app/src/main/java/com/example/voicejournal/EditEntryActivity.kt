@@ -11,6 +11,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -18,18 +25,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
@@ -44,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -60,9 +71,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -242,6 +258,9 @@ fun EditEntryScreen(
     }
 
     var activePicker by rememberSaveable { mutableStateOf<ActiveEntryPicker?>(null) }
+    var isAdditionalOptionsExpanded by rememberSaveable {
+        mutableStateOf(stopDateTimeMillis != null)
+    }
 
     EntryPickerDialogs(
         activePicker = activePicker,
@@ -374,53 +393,51 @@ fun EditEntryScreen(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ReadOnlyPickerField(
-                    value = stopDateTime?.format(DateFormatters.ISO_DATE) ?: "",
-                    label = "Stop Date",
-                    trailingIcon = Icons.Default.DateRange,
-                    trailingIconContentDescription = "Select Stop Date",
-                    onClick = { activePicker = ActiveEntryPicker.STOP_DATE },
-                    modifier = Modifier.weight(1f)
-                )
-                ReadOnlyPickerField(
-                    value = stopDateTime?.format(DateFormatters.TIME_HM) ?: "",
-                    label = "Stop Time",
-                    trailingIcon = Icons.Default.Schedule,
-                    trailingIconContentDescription = "Select Stop Time",
-                    onClick = { activePicker = ActiveEntryPicker.STOP_TIME },
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = { viewModel.updateStopDateTime(null) }) {
-                    Icon(Icons.Default.Clear, contentDescription = "Clear Stop Time")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             val zoneDisplayText = remember(zoneId, activeZone, startDateTimeMillis) {
                 val formatted = TimeZoneUtils.formatZoneLabel(activeZone, startDateTimeMillis)
                 if (zoneId == null) "System ($formatted)" else formatted
             }
-            ReadOnlyPickerField(
-                value = zoneDisplayText,
-                label = "Time Zone",
-                trailingIcon = PublicIcon,
-                trailingIconContentDescription = "Select Time Zone",
-                onClick = { activePicker = ActiveEntryPicker.TIME_ZONE },
+            val hasImageSummaryLabel = stringResource(R.string.edit_entry_has_image_summary)
+            val additionalOptionsSummary = remember(
+                startDateTime,
+                stopDateTime,
+                zoneDisplayText,
+                hasImage,
+                hasImageSummaryLabel
+            ) {
+                buildList {
+                    if (stopDateTime != null) {
+                        val formattedStop = if (stopDateTime.toLocalDate() == startDateTime.toLocalDate()) {
+                            stopDateTime.format(DateFormatters.TIME_HM)
+                        } else {
+                            "${stopDateTime.format(DateFormatters.ISO_DATE)} ${stopDateTime.format(DateFormatters.TIME_HM)}"
+                        }
+                        add(formattedStop)
+                    }
+                    add(zoneDisplayText)
+                    if (hasImage) {
+                        add(hasImageSummaryLabel)
+                    }
+                }.joinToString(" · ")
+            }
+
+            AdditionalEntryOptionsSection(
+                expanded = isAdditionalOptionsExpanded,
+                summary = additionalOptionsSummary,
+                stopDateText = stopDateTime?.format(DateFormatters.ISO_DATE) ?: "",
+                stopTimeText = stopDateTime?.format(DateFormatters.TIME_HM) ?: "",
+                zoneDisplayText = zoneDisplayText,
+                hasImage = hasImage,
+                onToggleExpanded = { isAdditionalOptionsExpanded = !isAdditionalOptionsExpanded },
+                onSelectStopDate = { activePicker = ActiveEntryPicker.STOP_DATE },
+                onSelectStopTime = { activePicker = ActiveEntryPicker.STOP_TIME },
+                onClearStopDateTime = { viewModel.updateStopDateTime(null) },
+                onSelectTimeZone = { activePicker = ActiveEntryPicker.TIME_ZONE },
+                onHasImageChange = { viewModel.updateHasImage(it) },
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = hasImage, onCheckedChange = { viewModel.updateHasImage(it) })
-                Text("Has Image")
-            }
             Spacer(modifier = Modifier.height(16.dp))
 
             Text("Categories:", style = MaterialTheme.typography.titleMedium)
@@ -434,6 +451,141 @@ fun EditEntryScreen(
                         }
                     )
                     Text(category.category)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdditionalEntryOptionsSection(
+    expanded: Boolean,
+    summary: String,
+    stopDateText: String,
+    stopTimeText: String,
+    zoneDisplayText: String,
+    hasImage: Boolean,
+    onToggleExpanded: () -> Unit,
+    onSelectStopDate: () -> Unit,
+    onSelectStopTime: () -> Unit,
+    onClearStopDateTime: () -> Unit,
+    onSelectTimeZone: () -> Unit,
+    onHasImageChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "AdditionalOptionsChevronRotation"
+    )
+
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleExpanded)
+                .defaultMinSize(minHeight = 48.dp)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.edit_entry_additional_options),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (!expanded) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Default.ExpandMore,
+                contentDescription = stringResource(
+                    if (expanded) {
+                        R.string.edit_entry_collapse_options
+                    } else {
+                        R.string.edit_entry_expand_options
+                    }
+                ),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.rotate(chevronRotation)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ReadOnlyPickerField(
+                        value = stopDateText,
+                        label = "Stop Date",
+                        trailingIcon = Icons.Default.DateRange,
+                        trailingIconContentDescription = "Select Stop Date",
+                        onClick = onSelectStopDate,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ReadOnlyPickerField(
+                        value = stopTimeText,
+                        label = "Stop Time",
+                        trailingIcon = Icons.Default.Schedule,
+                        trailingIconContentDescription = "Select Stop Time",
+                        onClick = onSelectStopTime,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onClearStopDateTime) {
+                        Icon(Icons.Default.Clear, contentDescription = "Clear Stop Time")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ReadOnlyPickerField(
+                        value = zoneDisplayText,
+                        label = "Time Zone",
+                        trailingIcon = PublicIcon,
+                        trailingIconContentDescription = "Select Time Zone",
+                        onClick = onSelectTimeZone,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onHasImageChange(!hasImage) }
+                            .padding(top = 2.dp, bottom = 2.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = hasImage,
+                            onCheckedChange = onHasImageChange
+                        )
+                        Text(
+                            text = "Has Image",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -463,6 +615,7 @@ private fun ReadOnlyPickerField(
         onValueChange = {},
         label = { Text(label) },
         readOnly = true,
+        singleLine = true,
         modifier = modifier,
         interactionSource = interactionSource,
         trailingIcon = { Icon(trailingIcon, contentDescription = trailingIconContentDescription) }
@@ -608,3 +761,56 @@ private fun EntryTimePickerDialog(
         }
     )
 }
+
+@Preview(showBackground = true, name = "Additional Options Collapsed")
+@Composable
+private fun AdditionalEntryOptionsCollapsedPreview() {
+    VoicejournalTheme(dynamicColor = false) {
+        Surface {
+            AdditionalEntryOptionsSection(
+                expanded = false,
+                summary = "System (Europe/Berlin (UTC+1)) · Has Image",
+                stopDateText = "",
+                stopTimeText = "",
+                zoneDisplayText = "System (Europe/Berlin (UTC+1))",
+                hasImage = true,
+                onToggleExpanded = {},
+                onSelectStopDate = {},
+                onSelectStopTime = {},
+                onClearStopDateTime = {},
+                onSelectTimeZone = {},
+                onHasImageChange = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "Additional Options Expanded")
+@Composable
+private fun AdditionalEntryOptionsExpandedPreview() {
+    VoicejournalTheme(dynamicColor = false) {
+        Surface {
+            AdditionalEntryOptionsSection(
+                expanded = true,
+                summary = "15:00 · Europe/Berlin (UTC+1)",
+                stopDateText = "2026-12-04",
+                stopTimeText = "15:00",
+                zoneDisplayText = "Europe/Berlin (UTC+1)",
+                hasImage = true,
+                onToggleExpanded = {},
+                onSelectStopDate = {},
+                onSelectStopTime = {},
+                onClearStopDateTime = {},
+                onSelectTimeZone = {},
+                onHasImageChange = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            )
+        }
+    }
+}
+

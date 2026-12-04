@@ -62,6 +62,12 @@
     <string name="snackbar_line_deleted">Line deleted</string>
     <string name="snackbar_entry_deleted">Entry deleted</string>
 
+    <!-- Edit Entry -->
+    <string name="edit_entry_additional_options">Stop time, time zone &amp; image</string>
+    <string name="edit_entry_expand_options">Expand additional options</string>
+    <string name="edit_entry_collapse_options">Collapse additional options</string>
+    <string name="edit_entry_has_image_summary">Has Image</string>
+
     <!-- Settings: Hybrid GPS Tracking -->
     <string name="gps_interval_label">GPS interval: %1$d min</string>
     <string name="gps_mode_badge_intensive">Intensive (&lt; 15 min)</string>

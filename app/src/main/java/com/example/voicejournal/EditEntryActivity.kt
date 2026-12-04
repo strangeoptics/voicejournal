@@ -17,12 +17,15 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -31,11 +34,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Done
@@ -49,6 +55,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +81,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -81,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.toColorInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.voicejournal.data.Category
@@ -96,6 +107,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.UUID
+import kotlin.math.abs
 
 class EditEntryActivity : ComponentActivity() {
 
@@ -356,7 +368,7 @@ fun EditEntryScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding()
-                .padding(16.dp)
+                .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             val configuration = LocalConfiguration.current
@@ -438,23 +450,88 @@ fun EditEntryScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text("Categories:", style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(8.dp))
-            allCategories.forEach { category ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Checkbox(
-                        checked = selectedCategoryIds.contains(category.id),
-                        onCheckedChange = { isChecked ->
-                            viewModel.toggleCategory(category.id, isChecked)
-                        }
-                    )
-                    Text(category.category)
-                }
-            }
+
+            EntryCategoriesSection(
+                categories = allCategories,
+                selectedCategoryIds = selectedCategoryIds,
+                onToggleCategory = viewModel::toggleCategory,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
+}
+
+@Composable
+private fun EntryCategoriesSection(
+    categories: List<Category>,
+    selectedCategoryIds: Set<Int>,
+    onToggleCategory: (Int, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
+        categories.forEach { category ->
+            val isSelected = category.id in selectedCategoryIds
+            val dotColor = remember(category.color) {
+                parseCategoryDotColor(category.color)
+            }
+            val needsDotBorder = dotColor != null &&
+                abs(dotColor.luminance() - surfaceColor.luminance()) < 0.12f
+
+            FilterChip(
+                selected = isSelected,
+                onClick = { onToggleCategory(category.id, !isSelected) },
+                label = {
+                    Text(
+                        text = category.category,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = when {
+                    isSelected -> {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize)
+                            )
+                        }
+                    }
+                    dotColor != null -> {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                                    .then(
+                                        if (needsDotBorder) {
+                                            Modifier.border(0.75.dp, outlineColor, CircleShape)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            )
+                        }
+                    }
+                    else -> null
+                }
+            )
+        }
+    }
+}
+
+private fun parseCategoryDotColor(colorHex: String): Color? {
+    if (colorHex.isBlank()) return null
+    return runCatching { Color(colorHex.trim().toColorInt()) }.getOrNull()
 }
 
 @Composable
@@ -780,6 +857,35 @@ private fun AdditionalEntryOptionsCollapsedPreview() {
                 onClearStopDateTime = {},
                 onSelectTimeZone = {},
                 onHasImageChange = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "Categories FlowRow")
+@Composable
+private fun EntryCategoriesSectionPreview() {
+    val sampleCategories = listOf(
+        Category(id = 1, category = "Tagebuch", aliases = "", color = "#4CAF50"),
+        Category(id = 2, category = "Termine", aliases = "", color = "#2196F3"),
+        Category(id = 3, category = "Aufgaben", aliases = "", color = "#FF9800"),
+        Category(id = 4, category = "Einkauf", aliases = "", color = "#9C27B0"),
+        Category(id = 5, category = "Arbeit", aliases = "", color = "#3F51B5"),
+        Category(id = 6, category = "Ideen", aliases = "", color = "#FFC107"),
+        Category(id = 7, category = "Sport", aliases = "", color = "#E91E63"),
+        Category(id = 8, category = "Arzt", aliases = "", color = "#F44336"),
+        Category(id = 9, category = "Reisen", aliases = "", color = "#00BCD4"),
+        Category(id = 10, category = "Notizen", aliases = "", color = "#FFFFFF")
+    )
+    VoicejournalTheme(dynamicColor = false) {
+        Surface {
+            EntryCategoriesSection(
+                categories = sampleCategories,
+                selectedCategoryIds = setOf(1, 5),
+                onToggleCategory = { _, _ -> },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp)

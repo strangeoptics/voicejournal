@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.EntryWithCategories
 import com.example.voicejournal.data.GeminiProvider
+import com.example.voicejournal.data.GlossaryEntry
+import com.example.voicejournal.data.GlossaryUtils
 import com.example.voicejournal.data.JournalConstants
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalRepository
@@ -172,12 +174,75 @@ class EditEntryViewModel(
                 )
             }
         }
+
+        internal fun replaceSelectionWithGlossaryMarkup(
+            current: TextFieldValue,
+            targetRange: TextRange,
+            markupToken: String
+        ): TextFieldValue {
+            val token = markupToken.trim()
+            if (token.isEmpty()) return current
+
+            val originalText = current.text
+            val rawMin = targetRange.min.coerceIn(0, originalText.length)
+            val rawMax = targetRange.max.coerceIn(rawMin, originalText.length)
+
+            var innerStart = rawMin
+            while (innerStart < rawMax && originalText[innerStart].isWhitespace()) {
+                innerStart++
+            }
+            var innerEnd = rawMax
+            while (innerEnd > innerStart && originalText[innerEnd - 1].isWhitespace()) {
+                innerEnd--
+            }
+
+            if (innerStart == innerEnd) {
+                // Collapsed cursor or whitespace-only selection: insert token with smart spacing
+                val replaceStart = if (rawMin > 0 && originalText[rawMin - 1] == '?') rawMin - 1 else rawMin
+                val charBefore = if (replaceStart > 0) originalText[replaceStart - 1] else null
+                val charAfter = if (rawMax < originalText.length) originalText[rawMax] else null
+
+                val needsLeadingSpace = charBefore != null &&
+                    !charBefore.isWhitespace() &&
+                    charBefore !in NO_LEADING_SPACE_AFTER
+                val needsTrailingSpace = charAfter != null &&
+                    !charAfter.isWhitespace() &&
+                    charAfter !in NO_TRAILING_SPACE_BEFORE
+
+                val prefix = if (needsLeadingSpace) " " else ""
+                val suffix = if (needsTrailingSpace) " " else ""
+                val insertion = "$prefix$token$suffix"
+                val newText = originalText.replaceRange(replaceStart, rawMax, insertion)
+                val newCursorPos = replaceStart + prefix.length + token.length
+                return TextFieldValue(text = newText, selection = TextRange(newCursorPos))
+            }
+
+            // Non-empty selection: keep outer whitespace intact, avoid duplicate leading '?'
+            val replaceStart = if (innerStart > 0 && originalText[innerStart - 1] == '?') {
+                innerStart - 1
+            } else {
+                innerStart
+            }
+            val charBefore = if (replaceStart > 0) originalText[replaceStart - 1] else null
+            val needsLeadingSpace = charBefore != null &&
+                !charBefore.isWhitespace() &&
+                charBefore !in NO_LEADING_SPACE_AFTER
+
+            val prefix = if (needsLeadingSpace) " " else ""
+            val replacement = "$prefix$token"
+            val newText = originalText.replaceRange(replaceStart, innerEnd, replacement)
+            val newCursorPos = replaceStart + replacement.length
+            return TextFieldValue(text = newText, selection = TextRange(newCursorPos))
+        }
     }
 
     private val _entry = MutableStateFlow<EntryWithCategories?>(null)
     val entry: StateFlow<EntryWithCategories?> = _entry.asStateFlow()
 
     val allCategories: StateFlow<List<Category>> = repository.realCategories
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val glossaryEntries: StateFlow<List<GlossaryEntry>> = repository.allGlossaryEntries
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val speechService: StateFlow<SpeechService> = settingsRepository.speechService
@@ -474,6 +539,145 @@ class EditEntryViewModel(
         geminiDescriptionJob?.cancel()
         geminiDescriptionJob = null
         _geminiDescriptionState.value = GeminiDescriptionUiState.Idle
+    }
+
+    suspend fun saveGeminiDescriptionToGlossaryAndLink(): Boolean {
+        val currentState = _geminiDescriptionState.value
+        if (currentState !is GeminiDescriptionUiState.Editing) return false
+        val draft = currentState.draftText.trim()
+        if (draft.isEmpty()) return false
+
+        val cleanTerm = GlossaryUtils.displayTerm(currentState.selectedText)
+        if (cleanTerm.isEmpty()) return false
+
+        val existing = repository.resolveGlossaryEntry(cleanTerm)
+        val aliasesToUse = if (existing != null &&
+            existing.normalizedTerm != GlossaryUtils.normalizeKey(cleanTerm)
+        ) {
+            GlossaryUtils.mergeAliases(existing.aliases, cleanTerm)
+        } else {
+            existing?.aliases ?: ""
+        }
+        val targetTerm = existing?.term ?: cleanTerm
+
+        repository.saveGlossaryEntry(
+            term = targetTerm,
+            description = draft,
+            aliases = aliasesToUse,
+            existingId = existing?.id
+        )
+
+        val markup = GlossaryUtils.formatAsMarkup(cleanTerm)
+        if (markup.isNotEmpty()) {
+            _entryContent.value = replaceSelectionWithGlossaryMarkup(
+                current = _entryContent.value,
+                targetRange = currentState.selectionRange,
+                markupToken = markup
+            )
+        }
+        _geminiDescriptionState.value = GeminiDescriptionUiState.Idle
+        return true
+    }
+
+    suspend fun linkSelectionToExistingGlossaryEntry(targetEntry: GlossaryEntry): Boolean {
+        val current = _entryContent.value
+        val fullText = current.text
+        val selMin = current.selection.min.coerceIn(0, fullText.length)
+        val selMax = current.selection.max.coerceIn(selMin, fullText.length)
+        val selectedRaw = if (selMax > selMin) fullText.substring(selMin, selMax) else ""
+        val cleanSelection = GlossaryUtils.displayTerm(selectedRaw)
+
+        val markup = if (cleanSelection.isNotEmpty()) {
+            if (GlossaryUtils.normalizeKey(cleanSelection) != targetEntry.normalizedTerm) {
+                repository.addAliasToGlossaryEntry(targetEntry.id, cleanSelection)
+            }
+            GlossaryUtils.formatAsMarkup(cleanSelection)
+        } else {
+            GlossaryUtils.formatAsMarkup(targetEntry.term)
+        }
+        if (markup.isEmpty()) return false
+
+        _entryContent.value = replaceSelectionWithGlossaryMarkup(
+            current = current,
+            targetRange = TextRange(selMin, selMax),
+            markupToken = markup
+        )
+        return true
+    }
+
+    suspend fun createGlossaryEntryAndLinkSelection(
+        term: String,
+        description: String,
+        aliases: String
+    ): Boolean {
+        val current = _entryContent.value
+        val fullText = current.text
+        val selMin = current.selection.min.coerceIn(0, fullText.length)
+        val selMax = current.selection.max.coerceIn(selMin, fullText.length)
+        val selectedRaw = if (selMax > selMin) fullText.substring(selMin, selMax) else ""
+        val cleanSelection = GlossaryUtils.displayTerm(selectedRaw)
+        val cleanTerm = GlossaryUtils.displayTerm(term)
+        if (cleanTerm.isEmpty()) return false
+
+        val effectiveAliases = if (cleanSelection.isNotEmpty() &&
+            GlossaryUtils.normalizeKey(cleanSelection) != GlossaryUtils.normalizeKey(cleanTerm)
+        ) {
+            GlossaryUtils.mergeAliases(aliases, cleanSelection)
+        } else {
+            aliases
+        }
+
+        val saved = repository.saveGlossaryEntry(
+            term = cleanTerm,
+            description = description,
+            aliases = effectiveAliases
+        )
+
+        val markup = if (cleanSelection.isNotEmpty()) {
+            GlossaryUtils.formatAsMarkup(cleanSelection)
+        } else {
+            GlossaryUtils.formatAsMarkup(saved.term)
+        }
+        if (markup.isEmpty()) return false
+
+        _entryContent.value = replaceSelectionWithGlossaryMarkup(
+            current = current,
+            targetRange = TextRange(selMin, selMax),
+            markupToken = markup
+        )
+        return true
+    }
+
+    suspend fun generateGlossarySuggestion(
+        term: String,
+        surroundingContext: String?
+    ): GeminiDescriptionResult {
+        val provider = settingsRepository.geminiProvider.value
+        val apiKey = settingsRepository.geminiApiKey.value
+        val systemInstruction = GeminiPromptBuilder.resolveSystemInstruction(
+            settingsRepository.geminiSystemPrompt.value
+        )
+        return descriptionGenerator.generateDescription(
+            selectedText = term,
+            surroundingContext = surroundingContext,
+            provider = provider,
+            apiKey = apiKey,
+            systemInstruction = systemInstruction
+        )
+    }
+
+    fun getSurroundingContextForCurrentSelection(): String? {
+        if (!settingsRepository.geminiIncludeContext.value) return null
+        val current = _entryContent.value
+        val fullText = current.text
+        if (fullText.isBlank()) return null
+        val selMin = current.selection.min.coerceIn(0, fullText.length)
+        val selMax = current.selection.max.coerceIn(selMin, fullText.length)
+        return GeminiPromptBuilder.extractSurroundingContext(
+            fullText = fullText,
+            selectionStart = selMin,
+            selectionEnd = selMax
+        )
     }
 
     fun updateHasImage(hasImage: Boolean) {

@@ -7,7 +7,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.savedstate.SavedStateRegistryOwner
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GlossaryEntry
+import com.example.voicejournal.data.GlossaryIndex
 import com.example.voicejournal.data.JournalRepository
+import com.example.voicejournal.data.SettingsRepository
+import com.example.voicejournal.util.GeminiDescriptionGenerator
+import com.example.voicejournal.util.GeminiDescriptionResult
+import com.example.voicejournal.util.GeminiPromptBuilder
+import com.example.voicejournal.util.HybridGeminiDescriptionGenerator
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,10 +22,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import java.util.UUID
 
 class SearchViewModel(
     private val repository: JournalRepository,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val settingsRepository: SettingsRepository? = null,
+    private val descriptionGenerator: GeminiDescriptionGenerator = HybridGeminiDescriptionGenerator()
 ) : ViewModel() {
 
     // This StateFlow holds the current text in the search field.
@@ -50,27 +60,87 @@ class SearchViewModel(
             initialValue = emptyList()
         )
 
+    val glossaryIndex: StateFlow<GlossaryIndex> = repository.glossaryIndex
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = GlossaryIndex.EMPTY
+        )
+
     fun onSearchQueryChange(query: String) {
         savedStateHandle[SEARCH_QUERY_KEY] = query
     }
 
     fun onSearchClicked() {
         val currentQuery = searchQuery.value
-        // Trigger the search by updating the flow
         _submittedQuery.value = currentQuery
-        // Save the submitted query for process death restoration
         savedStateHandle[SUBMITTED_QUERY_KEY] = currentQuery
     }
 
+    fun submitQuery(query: String) {
+        savedStateHandle[SEARCH_QUERY_KEY] = query
+        _submittedQuery.value = query
+        savedStateHandle[SUBMITTED_QUERY_KEY] = query
+    }
+
+    suspend fun saveGlossaryEntry(
+        term: String,
+        description: String,
+        aliases: String = "",
+        existingId: UUID? = null
+    ): GlossaryEntry {
+        return repository.saveGlossaryEntry(
+            term = term,
+            description = description,
+            aliases = aliases,
+            existingId = existingId
+        )
+    }
+
+    suspend fun addAliasToGlossaryEntry(entryId: UUID, alias: String): GlossaryEntry? {
+        return repository.addAliasToGlossaryEntry(entryId, alias)
+    }
+
+    suspend fun deleteGlossaryEntry(id: UUID) {
+        repository.deleteGlossaryEntry(id)
+    }
+
+    suspend fun generateGlossaryDescription(
+        term: String,
+        surroundingContext: String? = null
+    ): GeminiDescriptionResult {
+        val settings = settingsRepository
+            ?: return GeminiDescriptionResult.Error(com.example.voicejournal.util.GeminiErrorKind.GENERIC)
+        val provider = settings.geminiProvider.value
+        val apiKey = settings.geminiApiKey.value
+        val systemInstruction = GeminiPromptBuilder.resolveSystemInstruction(
+            settings.geminiSystemPrompt.value
+        )
+        return descriptionGenerator.generateDescription(
+            selectedText = term,
+            surroundingContext = surroundingContext,
+            provider = provider,
+            apiKey = apiKey,
+            systemInstruction = systemInstruction
+        )
+    }
+
+    override fun onCleared() {
+        descriptionGenerator.close()
+        super.onCleared()
+    }
+
     companion object {
-        private const val SEARCH_QUERY_KEY = "searchQuery"
-        private const val SUBMITTED_QUERY_KEY = "submittedQuery"
+        internal const val SEARCH_QUERY_KEY = "searchQuery"
+        internal const val SUBMITTED_QUERY_KEY = "submittedQuery"
     }
 }
 
 class SearchViewModelFactory(
     owner: SavedStateRegistryOwner,
     private val repository: JournalRepository,
+    private val settingsRepository: SettingsRepository? = null,
+    private val descriptionGenerator: GeminiDescriptionGenerator = HybridGeminiDescriptionGenerator(),
     defaultArgs: Bundle? = null
 ) : AbstractSavedStateViewModelFactory(owner, defaultArgs) {
     override fun <T : ViewModel> create(
@@ -80,7 +150,7 @@ class SearchViewModelFactory(
     ): T {
         if (modelClass.isAssignableFrom(SearchViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return SearchViewModel(repository, handle) as T
+            return SearchViewModel(repository, handle, settingsRepository, descriptionGenerator) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")
     }

@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
@@ -79,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -103,12 +105,14 @@ import com.example.voicejournal.data.Category
 import com.example.voicejournal.di.Injector
 import com.example.voicejournal.ui.components.GeminiDescriptionBottomSheet
 import com.example.voicejournal.ui.components.GeminiPlacementBanner
+import com.example.voicejournal.ui.components.GlossaryEditorLinkBottomSheet
 import com.example.voicejournal.ui.components.PublicIcon
 import com.example.voicejournal.ui.components.TimeZonePickerDialog
 import com.example.voicejournal.ui.theme.VoicejournalTheme
 import com.example.voicejournal.util.DateFormatters
 import com.example.voicejournal.util.SpeechRecognitionManager
 import com.example.voicejournal.util.TimeZoneUtils
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -254,6 +258,7 @@ fun EditEntryScreen(
 ) {
     val entryContent by viewModel.entryContent.collectAsStateWithLifecycle()
     val geminiDescriptionState by viewModel.geminiDescriptionState.collectAsStateWithLifecycle()
+    val glossaryEntries by viewModel.glossaryEntries.collectAsStateWithLifecycle()
     val hasImage by viewModel.hasImage.collectAsStateWithLifecycle()
     val startDateTimeMillis by viewModel.startDateTime.collectAsStateWithLifecycle()
     val stopDateTimeMillis by viewModel.stopDateTime.collectAsStateWithLifecycle()
@@ -283,6 +288,8 @@ fun EditEntryScreen(
         mutableStateOf(stopDateTimeMillis != null)
     }
     var isContentExpanded by rememberSaveable { mutableStateOf(false) }
+    var showGlossaryLinkSheet by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     EntryPickerDialogs(
         activePicker = activePicker,
@@ -377,12 +384,66 @@ fun EditEntryScreen(
             }
         },
         onChoosePosition = viewModel::enterGeminiPlacementMode,
+        onSaveToGlossaryAndLink = {
+            scope.launch {
+                if (viewModel.saveGeminiDescriptionToGlossaryAndLink()) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.glossary_saved_and_linked_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        },
         onOpenSettings = {
             viewModel.dismissGeminiDescription()
             context.startActivity(Intent(context, SettingsActivity::class.java))
         },
         onDismiss = viewModel::dismissGeminiDescription
     )
+
+    if (showGlossaryLinkSheet) {
+        val selMin = entryContent.selection.min.coerceIn(0, entryContent.text.length)
+        val selMax = entryContent.selection.max.coerceIn(selMin, entryContent.text.length)
+        val currentSelection = if (selMax > selMin) {
+            entryContent.text.substring(selMin, selMax)
+        } else {
+            ""
+        }
+        val surroundingContext = remember(showGlossaryLinkSheet, entryContent) {
+            viewModel.getSurroundingContextForCurrentSelection()
+        }
+
+        GlossaryEditorLinkBottomSheet(
+            selectedText = currentSelection,
+            surroundingContext = surroundingContext,
+            entries = glossaryEntries,
+            onLinkExistingEntry = { entry ->
+                if (viewModel.linkSelectionToExistingGlossaryEntry(entry)) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.glossary_link_inserted_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onCreateAndLinkEntry = { term, description, aliases ->
+                if (viewModel.createGlossaryEntryAndLinkSelection(term, description, aliases)) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.glossary_saved_and_linked_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onSuggestWithGemini = viewModel::generateGlossarySuggestion,
+            onOpenSettings = {
+                showGlossaryLinkSheet = false
+                context.startActivity(Intent(context, SettingsActivity::class.java))
+            },
+            onDismiss = { showGlossaryLinkSheet = false }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -402,6 +463,17 @@ fun EditEntryScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
+                    }
+                    IconButton(onClick = { showGlossaryLinkSheet = true }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = stringResource(R.string.glossary_link_in_editor_action),
+                            tint = if (hasNonBlankSelection) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
                     }
                     IconButton(onClick = { isContentExpanded = !isContentExpanded }) {
                         Icon(

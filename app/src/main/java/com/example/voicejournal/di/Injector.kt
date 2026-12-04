@@ -38,10 +38,12 @@ object Injector {
                 val database = getDatabase(appContext)
                 val entryDao = database.journalEntryDao()
                 val categoryDao = database.categoryDao()
+                val glossaryDao = database.glossaryDao()
                 val backupManager = JournalBackupManager(
                     database = database,
                     entryDao = entryDao,
                     categoryDao = categoryDao,
+                    glossaryDao = glossaryDao,
                     context = appContext
                 )
                 JournalRepository(
@@ -49,6 +51,7 @@ object Injector {
                     entryDao = entryDao,
                     categoryDao = categoryDao,
                     gpsTrackPointDao = database.gpsTrackPointDao(),
+                    glossaryDao = glossaryDao,
                     backupManager = backupManager
                 ).also { journalRepositoryInstance = it }
             }

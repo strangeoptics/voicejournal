@@ -36,6 +36,8 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.voicejournal.data.JournalConstants
 import com.example.voicejournal.data.localDate
 import com.example.voicejournal.ui.components.AppDrawer
+import com.example.voicejournal.ui.components.GlossaryLookupBottomSheet
+import com.example.voicejournal.ui.components.GlossaryLookupRequest
 import com.example.voicejournal.ui.components.MainActionDialogs
 import com.example.voicejournal.ui.components.MainDialogType
 import com.example.voicejournal.ui.components.MainFabMenu
@@ -108,12 +110,14 @@ class MainActivity : ComponentActivity() {
                 val scrollToEntryId by viewModel.scrollToEntryId.collectAsStateWithLifecycle()
                 val pendingSpeechCount by viewModel.pendingSpeechCount.collectAsStateWithLifecycle()
                 val isRetryingPendingSpeech by viewModel.isRetryingPendingSpeech.collectAsStateWithLifecycle()
+                val glossaryIndex by viewModel.glossaryIndex.collectAsStateWithLifecycle()
 
                 val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                 val snackbarHostState = remember { SnackbarHostState() }
                 val scope = rememberCoroutineScope()
                 var activeDialog by rememberSaveable { mutableStateOf<MainDialogType?>(null) }
                 var isFabMenuExpanded by rememberSaveable { mutableStateOf(false) }
+                var activeGlossaryLookup by remember { mutableStateOf<GlossaryLookupRequest?>(null) }
 
                 LaunchedEffect(viewModel) {
                     viewModel.undoPromptEvents.collectLatest { promptType ->
@@ -284,6 +288,10 @@ class MainActivity : ComponentActivity() {
                                 scope.launch { drawerState.close() }
                                 context.startActivity(Intent(context, CategoryManagerActivity::class.java))
                             },
+                            onGlossaryClicked = {
+                                scope.launch { drawerState.close() }
+                                context.startActivity(Intent(context, GlossaryActivity::class.java))
+                            },
                             onCalendarClicked = {
                                 scope.launch { drawerState.close() }
                                 context.startActivity(Intent(context, CalendarActivity::class.java))
@@ -444,6 +452,14 @@ class MainActivity : ComponentActivity() {
                                 onScrolledToEntry = viewModel::onScrolledToEntry,
                                 onCheckedChange = { entry -> viewModel.toggleEntryChecked(entry.entry) },
                                 onDeleteLineInEntry = viewModel::deleteLineInEntry,
+                                glossaryIndex = glossaryIndex,
+                                onGlossaryTermClick = { match, entryContent ->
+                                    activeGlossaryLookup = GlossaryLookupRequest(
+                                        displayTerm = match.displayText,
+                                        normalizedKey = match.normalizedKey,
+                                        surroundingContext = entryContent
+                                    )
+                                },
                                 pendingSpeechCount = pendingSpeechCount,
                                 isRetryingPendingSpeech = isRetryingPendingSpeech,
                                 onRetryPendingSpeechClicked = viewModel::retryPendingSpeechNow
@@ -451,6 +467,42 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 )
+
+                val lookupRequest = activeGlossaryLookup
+                if (lookupRequest != null) {
+                    GlossaryLookupBottomSheet(
+                        request = lookupRequest,
+                        glossaryIndex = glossaryIndex,
+                        onSaveEntry = { term, description, aliases, existingId ->
+                            viewModel.saveGlossaryEntry(term, description, aliases, existingId).also {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.glossary_saved_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onLinkAsAlias = { targetId, alias ->
+                            viewModel.addAliasToGlossaryEntry(targetId, alias)?.also { updated ->
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.glossary_alias_linked_toast, alias, updated.term),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onDeleteEntry = viewModel::deleteGlossaryEntry,
+                        onSuggestWithGemini = viewModel::generateGlossaryDescription,
+                        onSearchEntries = { term ->
+                            context.startActivity(SearchActivity.newIntent(context, term))
+                        },
+                        onOpenSettings = {
+                            context.startActivity(Intent(context, SettingsActivity::class.java))
+                        },
+                        onNavigateToTerm = { next -> activeGlossaryLookup = next },
+                        onDismiss = { activeGlossaryLookup = null }
+                    )
+                }
             }
         }
     }

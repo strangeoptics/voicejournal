@@ -118,26 +118,30 @@ internal data class StreamingImportEntry(
 internal data class StreamingImportEnvelope(
     val version: Int? = null,
     val entries: List<StreamingImportEntry>? = null,
-    val categories: List<Category> = emptyList()
+    val categories: List<Category> = emptyList(),
+    val glossary: List<GlossaryEntry> = emptyList()
 )
 
 class JournalBackupManager internal constructor(
     private val entryDao: JournalEntryDao,
     private val categoryDao: CategoryDao,
     context: Context?,
-    private val runInTransaction: suspend (suspend () -> Unit) -> Unit
+    private val runInTransaction: suspend (suspend () -> Unit) -> Unit,
+    private val glossaryDao: GlossaryDao? = null
 ) {
 
     constructor(
         database: AppDatabase,
         entryDao: JournalEntryDao,
         categoryDao: CategoryDao,
+        glossaryDao: GlossaryDao,
         context: Context
     ) : this(
         entryDao = entryDao,
         categoryDao = categoryDao,
         context = context.applicationContext,
-        runInTransaction = { block -> database.withTransaction { block() } }
+        runInTransaction = { block -> database.withTransaction { block() } },
+        glossaryDao = glossaryDao
     )
 
     private val appContext: Context? = context?.applicationContext
@@ -439,6 +443,8 @@ class JournalBackupManager internal constructor(
                 }
                 else -> Unit
             }
+
+            mergeGlossaryEntries(envelope.glossary)
         }
     }
 
@@ -666,63 +672,135 @@ class JournalBackupManager internal constructor(
         }
     }
 
-    suspend fun importEntriesToCategory(entries: List<JournalEntry>, targetCategory: Category) = withContext(Dispatchers.IO) {
+    suspend fun importEntriesToCategory(
+        entries: List<JournalEntry>,
+        targetCategory: Category,
+        glossaryEntries: List<GlossaryEntry> = emptyList()
+    ) = withContext(Dispatchers.IO) {
         if (JournalConstants.isVirtualDeletedCategory(targetCategory)) {
             throw IllegalArgumentException("Einträge können nicht in die Kategorie 'Gelöscht' importiert werden.")
         }
-        if (entries.isEmpty()) return@withContext
+        if (entries.isEmpty() && glossaryEntries.isEmpty()) return@withContext
 
         runInTransaction {
             val categoryCache = loadCategoryCache()
-            val resolvedTarget = entryDao.resolveCategories(
-                listOf(targetCategory),
-                categoryDao,
-                categoryCache
-            ).firstOrNull() ?: return@runInTransaction
+            val resolvedTarget = if (entries.isNotEmpty()) {
+                entryDao.resolveCategories(
+                    listOf(targetCategory),
+                    categoryDao,
+                    categoryCache
+                ).firstOrNull()
+            } else {
+                null
+            }
 
-            entries.chunked(IMPORT_BATCH_SIZE).forEach { chunk ->
-                val deduplicated = LinkedHashMap<UUID, JournalEntry>(chunk.size)
-                for (imported in chunk) {
-                    deduplicated[imported.id] = imported.copy(
-                        deletedAt = null,
-                        zoneId = TimeZoneUtils.sanitizeZoneId(imported.zoneId)
-                    )
-                }
-
-                val cleanEntries = deduplicated.values.toList()
-                val existingById = entryDao.getEntriesByIds(deduplicated.keys)
-                    .associateBy { it.entry.id }
-
-                entryDao.upsertEntries(cleanEntries)
-
-                if (existingById.isNotEmpty()) {
-                    entryDao.deleteCrossRefsForEntries(existingById.keys)
-                }
-
-                val crossRefsBatch = ArrayList<JournalEntryCategoryCrossRef>(cleanEntries.size * 2)
-                for (entry in cleanEntries) {
-                    val existing = existingById[entry.id]
-                    if (existing != null) {
-                        val mergedCategories = (existing.categories + resolvedTarget)
-                            .filterNot { JournalConstants.isVirtualDeletedCategory(it) }
-                            .distinctBy { it.category }
-                        val resolvedMerged = entryDao.resolveCategories(
-                            mergedCategories,
-                            categoryDao,
-                            categoryCache
+            if (resolvedTarget != null) {
+                entries.chunked(IMPORT_BATCH_SIZE).forEach { chunk ->
+                    val deduplicated = LinkedHashMap<UUID, JournalEntry>(chunk.size)
+                    for (imported in chunk) {
+                        deduplicated[imported.id] = imported.copy(
+                            deletedAt = null,
+                            zoneId = TimeZoneUtils.sanitizeZoneId(imported.zoneId)
                         )
-                        for (cat in resolvedMerged) {
-                            crossRefsBatch.add(JournalEntryCategoryCrossRef(entry.id, cat.id))
+                    }
+
+                    val cleanEntries = deduplicated.values.toList()
+                    val existingById = entryDao.getEntriesByIds(deduplicated.keys)
+                        .associateBy { it.entry.id }
+
+                    entryDao.upsertEntries(cleanEntries)
+
+                    if (existingById.isNotEmpty()) {
+                        entryDao.deleteCrossRefsForEntries(existingById.keys)
+                    }
+
+                    val crossRefsBatch = ArrayList<JournalEntryCategoryCrossRef>(cleanEntries.size * 2)
+                    for (entry in cleanEntries) {
+                        val existing = existingById[entry.id]
+                        if (existing != null) {
+                            val mergedCategories = (existing.categories + resolvedTarget)
+                                .filterNot { JournalConstants.isVirtualDeletedCategory(it) }
+                                .distinctBy { it.category }
+                            val resolvedMerged = entryDao.resolveCategories(
+                                mergedCategories,
+                                categoryDao,
+                                categoryCache
+                            )
+                            for (cat in resolvedMerged) {
+                                crossRefsBatch.add(JournalEntryCategoryCrossRef(entry.id, cat.id))
+                            }
+                        } else {
+                            crossRefsBatch.add(JournalEntryCategoryCrossRef(entry.id, resolvedTarget.id))
                         }
-                    } else {
-                        crossRefsBatch.add(JournalEntryCategoryCrossRef(entry.id, resolvedTarget.id))
+                    }
+
+                    if (crossRefsBatch.isNotEmpty()) {
+                        entryDao.insertJournalEntryCategoryCrossRefs(crossRefsBatch)
                     }
                 }
-
-                if (crossRefsBatch.isNotEmpty()) {
-                    entryDao.insertJournalEntryCategoryCrossRefs(crossRefsBatch)
-                }
             }
+
+            mergeGlossaryEntries(glossaryEntries)
+        }
+    }
+
+    private suspend fun mergeGlossaryEntries(importedGlossary: List<GlossaryEntry>) {
+        val dao = glossaryDao ?: return
+        if (importedGlossary.isEmpty()) return
+
+        val existingEntries = dao.getAllGlossaryEntriesList()
+        val byNormalizedTerm = existingEntries.associateByTo(HashMap()) { it.normalizedTerm }
+        val byId = existingEntries.associateByTo(HashMap()) { it.id }
+        val now = System.currentTimeMillis()
+        val toUpsert = ArrayList<GlossaryEntry>(importedGlossary.size)
+
+        for (raw in importedGlossary) {
+            val cleanTerm = GlossaryUtils.displayTerm(raw.term)
+            val normalizedTerm = GlossaryUtils.normalizeKey(cleanTerm)
+            val cleanDescription = raw.description.trim()
+            if (normalizedTerm.isEmpty() || cleanDescription.isEmpty()) continue
+
+            val existing = byNormalizedTerm[normalizedTerm] ?: byId[raw.id]
+            val merged = if (existing != null) {
+                val mergedAliases = GlossaryUtils.mergeAliases(
+                    existingAliases = existing.aliases,
+                    additionalAliases = raw.aliases,
+                    excludeNormalizedTerm = existing.normalizedTerm
+                )
+                val updatedDescription = if (raw.updatedAt >= existing.updatedAt) {
+                    cleanDescription
+                } else {
+                    existing.description
+                }
+                existing.copy(
+                    term = if (existing.normalizedTerm == normalizedTerm) existing.term else cleanTerm,
+                    normalizedTerm = existing.normalizedTerm,
+                    aliases = mergedAliases,
+                    description = updatedDescription,
+                    updatedAt = maxOf(existing.updatedAt, raw.updatedAt, now)
+                )
+            } else {
+                val cleanAliases = GlossaryUtils.formatAliases(
+                    GlossaryUtils.parseAliases(raw.aliases, normalizedTerm),
+                    normalizedTerm
+                )
+                GlossaryEntry(
+                    id = raw.id,
+                    term = cleanTerm,
+                    normalizedTerm = normalizedTerm,
+                    aliases = cleanAliases,
+                    description = cleanDescription,
+                    createdAt = raw.createdAt.takeIf { it > 0L } ?: now,
+                    updatedAt = raw.updatedAt.takeIf { it > 0L } ?: now
+                )
+            }
+            byNormalizedTerm[merged.normalizedTerm] = merged
+            byId[merged.id] = merged
+            toUpsert.add(merged)
+        }
+
+        if (toUpsert.isNotEmpty()) {
+            dao.upsertAll(toUpsert)
         }
     }
 
@@ -742,6 +820,7 @@ class JournalBackupManager internal constructor(
     internal suspend fun exportToStream(outputStream: OutputStream) {
         val entriesWithCategories = entryDao.getAllEntriesWithCategories()
         val categories = categoryDao.getAllCategoriesList()
+        val glossaryEntries = glossaryDao?.getAllGlossaryEntriesList() ?: emptyList()
         val exportEntries = entriesWithCategories.map {
             JournalEntryExport(
                 id = it.entry.id,
@@ -754,7 +833,11 @@ class JournalBackupManager internal constructor(
                 zoneId = it.entry.zoneId
             )
         }
-        val exportData = JournalExportV3(entries = exportEntries, categories = categories)
+        val exportData = JournalExportV3(
+            entries = exportEntries,
+            categories = categories,
+            glossary = glossaryEntries
+        )
         BufferedOutputStream(outputStream).let { bos ->
             exportJson.encodeToStream(exportData, bos)
             bos.flush()

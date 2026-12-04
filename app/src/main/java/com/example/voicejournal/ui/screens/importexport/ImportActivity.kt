@@ -130,6 +130,7 @@ fun ImportScreen(
     onComplete: () -> Unit
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val glossaryEntries by viewModel.glossaryEntries.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
@@ -184,6 +185,33 @@ fun ImportScreen(
                         selectedCategory = selectedCategory,
                         onCategorySelect = { viewModel.selectCategory(it) }
                     )
+                }
+
+                if (glossaryEntries.isNotEmpty() && entries.isNotEmpty()) {
+                    val activeGlossaryCount = remember(entries, glossaryEntries) {
+                        ImportViewModel.filterReferencedGlossaryEntries(entries, glossaryEntries).size
+                    }
+                    if (activeGlossaryCount > 0) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (activeGlossaryCount == 1) {
+                                    "1 verknüpfter Glossar-Begriff wird ebenfalls importiert."
+                                } else {
+                                    "$activeGlossaryCount verknüpfte Glossar-Begriffe werden ebenfalls importiert."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (entries.isNotEmpty()) {

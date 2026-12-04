@@ -44,11 +44,13 @@ import androidx.paging.compose.LazyPagingItems
 import com.example.voicejournal.R
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GlossaryIndex
 import com.example.voicejournal.data.JournalConstants
 import com.example.voicejournal.data.localDate
 import com.example.voicejournal.ui.components.FastScroller
 import com.example.voicejournal.ui.components.JournalEntryItem
 import com.example.voicejournal.util.DateFormatters
+import com.example.voicejournal.util.GlossaryReferenceMatch
 import java.time.LocalDate
 import java.util.UUID
 
@@ -75,6 +77,8 @@ fun HomeScreen(
     onScrolledToEntry: () -> Unit,
     onCheckedChange: (EntryWithCategories) -> Unit,
     onDeleteLineInEntry: (EntryWithCategories, Int) -> Unit = { _, _ -> },
+    glossaryIndex: GlossaryIndex = GlossaryIndex.EMPTY,
+    onGlossaryTermClick: ((GlossaryReferenceMatch, String) -> Unit)? = null,
     pendingSpeechCount: Int = 0,
     isRetryingPendingSpeech: Boolean = false,
     onRetryPendingSpeechClicked: () -> Unit = {}
@@ -197,6 +201,8 @@ fun HomeScreen(
                             isSelectionMode = isSelectionMode,
                             showCategoryTags = showCategoryTags,
                             truncationLength = truncationLength,
+                            glossaryIndex = glossaryIndex,
+                            onGlossaryTermClick = onGlossaryTermClick,
                             onEntrySelected = onEntrySelected,
                             onTimeLongClick = onEntryTimeLongClicked,
                             onToggleSelection = onToggleEntrySelection,

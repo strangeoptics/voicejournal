@@ -262,4 +262,44 @@
 
     <string name="settings_developer_mode_title">Developer Mode</string>
     <string name="settings_developer_mode_subtitle">Shows test data and debug options in the menu</string>
+
+    <!-- Glossary Feature -->
+    <string name="title_activity_glossary">Glossary</string>
+    <string name="drawer_glossary">Glossary</string>
+    <string name="glossary_empty_title">No glossary entries yet</string>
+    <string name="glossary_empty_subtitle">Add terms here or prefix words in any journal entry with ? (e.g. ?Term or ?Two_Words).</string>
+    <string name="glossary_search_hint">Search glossary…</string>
+    <string name="glossary_no_search_results">No matching glossary entries found.</string>
+    <string name="glossary_add_action">Add glossary entry</string>
+    <string name="glossary_edit_action">Edit</string>
+    <string name="glossary_delete_action">Delete</string>
+    <string name="glossary_delete_confirm_title">Delete glossary entry?</string>
+    <string name="glossary_delete_confirm_message">Delete \"%1$s\" from the glossary? References in journal entries stay untouched.</string>
+    <string name="glossary_term_label">Term</string>
+    <string name="glossary_aliases_label">Aliases (comma-separated)</string>
+    <string name="glossary_aliases_placeholder">e.g. plural or inflected forms</string>
+    <string name="glossary_description_label">Explanation</string>
+    <string name="glossary_suggest_with_gemini">Suggest with Gemini</string>
+    <string name="glossary_suggesting_with_gemini">Generating explanation…</string>
+    <string name="glossary_save_action">Save</string>
+    <string name="glossary_cancel_action">Cancel</string>
+    <string name="glossary_unknown_badge">Not in glossary yet</string>
+    <string name="glossary_unknown_subtitle">Create a new entry for \"%1$s\" or link it as an alias to an existing term.</string>
+    <string name="glossary_create_new_for_term">Create new entry</string>
+    <string name="glossary_link_as_alias">Link as alias</string>
+    <string name="glossary_link_as_alias_search_hint">Choose existing glossary term…</string>
+    <string name="glossary_no_existing_terms">No existing glossary entries yet.</string>
+    <string name="glossary_search_entries_with_term">Search entries</string>
+    <string name="glossary_aliases_prefix">Aliases: %1$s</string>
+    <string name="glossary_saved_toast">Saved to glossary</string>
+    <string name="glossary_alias_linked_toast">Linked \"%1$s\" as alias to \"%2$s\"</string>
+    <string name="glossary_save_and_link_action">Save to glossary &amp; link</string>
+    <string name="glossary_saved_and_linked_toast">Saved to glossary and linked</string>
+    <string name="glossary_link_in_editor_action">Link with glossary</string>
+    <string name="glossary_link_sheet_title">Link with Glossary</string>
+    <string name="glossary_link_existing_hint">Select an existing term or create a new glossary entry.</string>
+    <string name="glossary_link_inserted_toast">Linked with glossary</string>
+    <string name="glossary_term_required_error">Please enter a term.</string>
+    <string name="glossary_description_required_error">Please enter an explanation.</string>
+    <string name="glossary_matched_via_alias">Matched via \"%1$s\"</string>
 </resources>

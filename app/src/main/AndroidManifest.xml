@@ -134,6 +134,10 @@
             android:exported="false"
             android:label="@string/title_activity_search" />
         <activity
+            android:name=".GlossaryActivity"
+            android:exported="false"
+            android:label="@string/title_activity_glossary" />
+        <activity
             android:name=".QuickRecordActivity"
             android:exported="false"
             android:excludeFromRecents="true"

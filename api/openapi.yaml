@@ -225,6 +225,120 @@ paths:
               schema:
                 type: string
 
+  /glossary:
+    get:
+      operationId: getGlossaryEntries
+      summary: List all glossary entries
+      parameters:
+        - $ref: "#/components/parameters/SearchQueryParam"
+      responses:
+        "200":
+          description: List of glossary entries ordered alphabetically by normalized term
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GlossaryEntryDto"
+    post:
+      operationId: createGlossaryEntry
+      summary: Create or upsert a glossary entry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertGlossaryEntryDto"
+      responses:
+        "201":
+          description: Glossary entry created or updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlossaryEntryDto"
+        "400":
+          description: Invalid payload or blank term/description
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /glossary/{id}:
+    get:
+      operationId: getGlossaryEntryById
+      summary: Fetch a single glossary entry by UUID
+      parameters:
+        - $ref: "#/components/parameters/GlossaryIdParam"
+      responses:
+        "200":
+          description: Matching glossary entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlossaryEntryDto"
+        "400":
+          description: Invalid or missing glossary ID
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Glossary entry not found
+          content:
+            text/plain:
+              schema:
+                type: string
+    put:
+      operationId: updateGlossaryEntry
+      summary: Update an existing glossary entry
+      parameters:
+        - $ref: "#/components/parameters/GlossaryIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertGlossaryEntryDto"
+      responses:
+        "200":
+          description: Glossary entry updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlossaryEntryDto"
+        "400":
+          description: Invalid glossary ID, invalid payload, or blank term/description
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Glossary entry not found
+          content:
+            text/plain:
+              schema:
+                type: string
+    delete:
+      operationId: deleteGlossaryEntry
+      summary: Permanently delete a glossary entry
+      parameters:
+        - $ref: "#/components/parameters/GlossaryIdParam"
+      responses:
+        "204":
+          description: Glossary entry deleted
+        "400":
+          description: Invalid or missing glossary ID
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Glossary entry not found
+          content:
+            text/plain:
+              schema:
+                type: string
+
 components:
   parameters:
     EntryIdParam:
@@ -232,6 +346,14 @@ components:
       in: path
       required: true
       description: Journal entry UUID
+      schema:
+        type: string
+        format: uuid
+    GlossaryIdParam:
+      name: id
+      in: path
+      required: true
+      description: Glossary entry UUID
       schema:
         type: string
         format: uuid
@@ -347,7 +469,58 @@ components:
         zoneId:
           type: string
           nullable: true
-          description: Optional IANA timezone ID (e.g. "Europe/Berlin"); null falls back to device/local timezone
+          description: Optional IANA timezone ID (e.g. "Europe/Berlin")
+
+    GlossaryEntryDto:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - term
+        - aliases
+        - description
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        term:
+          type: string
+          description: Display term (e.g. "Kardiologe" or "Morbus Crohn")
+        aliases:
+          type: string
+          default: ""
+          description: Comma-separated inflected forms or synonyms (e.g. "Kardiologen, Kardiologin")
+        description:
+          type: string
+          description: Explanation text (may contain ?Term cross-references)
+        createdAt:
+          type: integer
+          format: int64
+          description: Creation timestamp in UTC epoch milliseconds
+        updatedAt:
+          type: integer
+          format: int64
+          description: Last update timestamp in UTC epoch milliseconds
+
+    UpsertGlossaryEntryDto:
+      type: object
+      additionalProperties: false
+      required:
+        - term
+        - description
+      properties:
+        term:
+          type: string
+          description: Display term
+        aliases:
+          type: string
+          default: ""
+          description: Comma-separated aliases
+        description:
+          type: string
+          description: Explanation text; null falls back to device/local timezone
 
     CreateJournalEntryDto:
       type: object

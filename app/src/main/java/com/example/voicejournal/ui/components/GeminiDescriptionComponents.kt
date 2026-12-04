@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -154,6 +155,7 @@ fun GeminiDescriptionBottomSheet(
     onCopy: (String) -> Unit,
     onInsertAfterSelection: () -> Unit,
     onChoosePosition: () -> Unit,
+    onSaveToGlossaryAndLink: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -177,6 +179,7 @@ fun GeminiDescriptionBottomSheet(
             onCopy = onCopy,
             onInsertAfterSelection = onInsertAfterSelection,
             onChoosePosition = onChoosePosition,
+            onSaveToGlossaryAndLink = onSaveToGlossaryAndLink,
             onOpenSettings = onOpenSettings,
             onDismiss = onDismiss
         )
@@ -191,6 +194,7 @@ internal fun GeminiDescriptionSheetContent(
     onCopy: (String) -> Unit,
     onInsertAfterSelection: () -> Unit,
     onChoosePosition: () -> Unit,
+    onSaveToGlossaryAndLink: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -353,6 +357,22 @@ internal fun GeminiDescriptionSheetContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.gemini_insert_after_selection))
+                }
+
+                if (onSaveToGlossaryAndLink != null) {
+                    FilledTonalButton(
+                        onClick = onSaveToGlossaryAndLink,
+                        enabled = state.draftText.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.glossary_save_and_link_action))
+                    }
                 }
             }
 

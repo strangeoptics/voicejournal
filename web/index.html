@@ -15,6 +15,12 @@
 
     <div class="container" style="position: relative;">
         <div class="header-actions">
+            <button id="glossary-toggle" class="glossary-toggle" type="button" title="Glossar öffnen" aria-label="Glossar öffnen">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 4h7a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"></path>
+                    <path d="M22 4h-7a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h8z"></path>
+                </svg>
+            </button>
             <button id="search-toggle" class="search-toggle" type="button" title="Suchen (Strg+K)" aria-label="Suche ein- oder ausblenden" aria-expanded="false" aria-controls="search-panel">
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <circle cx="11" cy="11" r="7"></circle>
@@ -80,6 +86,16 @@
                 <button id="delete-button">Löschen</button>
                 <button id="cancel-button">Abbrechen</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Glossary Modal -->
+    <div id="glossary-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="glossary-modal-title">
+        <div class="modal-content glossary-modal-content">
+            <span id="glossary-close-button" class="close-button">&times;</span>
+            <h2 id="glossary-modal-title">Glossar</h2>
+            <div id="glossary-modal-error" class="modal-error" role="alert" hidden></div>
+            <div id="glossary-modal-body"></div>
         </div>
     </div>
 

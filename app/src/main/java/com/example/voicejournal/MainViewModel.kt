@@ -9,17 +9,25 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GlossaryEntry
+import com.example.voicejournal.data.GlossaryIndex
 import com.example.voicejournal.data.GpsTrackPoint
 import com.example.voicejournal.data.JournalConstants
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalRepository
 import com.example.voicejournal.data.PendingSpeechQueue
 import com.example.voicejournal.data.SettingsRepository
+import com.example.voicejournal.data.SharedEntriesExport
 import com.example.voicejournal.data.SpeechService
 import com.example.voicejournal.data.resolvedZoneId
 import com.example.voicejournal.di.Injector
 import com.example.voicejournal.util.CapturedCloudAudio
 import com.example.voicejournal.util.DateFormatters
+import com.example.voicejournal.util.EntryMarkupFormatter
+import com.example.voicejournal.util.GeminiDescriptionGenerator
+import com.example.voicejournal.util.GeminiDescriptionResult
+import com.example.voicejournal.util.GeminiPromptBuilder
+import com.example.voicejournal.util.HybridGeminiDescriptionGenerator
 import com.example.voicejournal.util.SpeechRecognitionManager
 import com.example.voicejournal.util.TimeZoneUtils
 import com.example.voicejournal.util.VoiceCategoryParser
@@ -234,7 +242,8 @@ class MainViewModel(
     private val pendingSpeechQueue: PendingSpeechQueue? = null,
     private val pendingSpeechProcessor: PendingSpeechProcessor? = null,
     private val schedulePendingSpeechRetry: (replaceExisting: Boolean) -> Unit = {},
-    private val resolveSpeechErrorMessage: (Int) -> String = SpeechRecognitionManager::errorMessageForCode
+    private val resolveSpeechErrorMessage: (Int) -> String = SpeechRecognitionManager::errorMessageForCode,
+    private val descriptionGenerator: GeminiDescriptionGenerator = HybridGeminiDescriptionGenerator()
 ) : ViewModel() {
 
     private data class PagerAnchor(
@@ -444,7 +453,7 @@ class MainViewModel(
                 entryZone = entry.resolvedZoneId(viewerZone),
                 viewerZone = viewerZone
             )
-            "[$timeText]\n${entry.content}"
+            "[$timeText]\n${EntryMarkupFormatter.stripGlossaryMarkup(entry.content)}"
         }
     }
 
@@ -465,7 +474,21 @@ class MainViewModel(
 
     suspend fun getEntriesForSharingAsJson(ids: Set<UUID>): String {
         val entries = repository.getEntriesByIds(ids).map { it.entry }
-        return jsonFormat.encodeToString(entries)
+        val referencedKeys = entries
+            .flatMapTo(LinkedHashSet()) { EntryMarkupFormatter.extractGlossaryKeys(it.content) }
+        val referencedGlossary = if (referencedKeys.isEmpty()) {
+            emptyList()
+        } else {
+            val allGlossary = repository.getAllGlossaryEntriesList()
+            val index = GlossaryIndex.fromEntries(allGlossary)
+            val matchedIds = referencedKeys.mapNotNullTo(HashSet()) { index.resolve(it)?.id }
+            allGlossary.filter { it.id in matchedIds }
+        }
+        val payload = SharedEntriesExport(
+            entries = entries,
+            glossary = referencedGlossary
+        )
+        return jsonFormat.encodeToString(payload)
     }
 
     fun onCategoryChange(category: Category) {
@@ -788,6 +811,57 @@ class MainViewModel(
             repository.updateEntryChecked(entry.id, !entry.checked)
         }
     }
+
+    val glossaryEntries: StateFlow<List<GlossaryEntry>> = repository.allGlossaryEntries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val glossaryIndex: StateFlow<GlossaryIndex> = repository.glossaryIndex
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GlossaryIndex.EMPTY)
+
+    suspend fun saveGlossaryEntry(
+        term: String,
+        description: String,
+        aliases: String = "",
+        existingId: UUID? = null
+    ): GlossaryEntry {
+        return repository.saveGlossaryEntry(
+            term = term,
+            description = description,
+            aliases = aliases,
+            existingId = existingId
+        )
+    }
+
+    suspend fun addAliasToGlossaryEntry(entryId: UUID, alias: String): GlossaryEntry? {
+        return repository.addAliasToGlossaryEntry(entryId, alias)
+    }
+
+    suspend fun deleteGlossaryEntry(id: UUID) {
+        repository.deleteGlossaryEntry(id)
+    }
+
+    suspend fun generateGlossaryDescription(
+        term: String,
+        surroundingContext: String? = null
+    ): GeminiDescriptionResult {
+        val provider = settingsRepository.geminiProvider.value
+        val apiKey = settingsRepository.geminiApiKey.value
+        val systemInstruction = GeminiPromptBuilder.resolveSystemInstruction(
+            settingsRepository.geminiSystemPrompt.value
+        )
+        return descriptionGenerator.generateDescription(
+            selectedText = term,
+            surroundingContext = surroundingContext,
+            provider = provider,
+            apiKey = apiKey,
+            systemInstruction = systemInstruction
+        )
+    }
+
+    override fun onCleared() {
+        descriptionGenerator.close()
+        super.onCleared()
+    }
 }
 
 class MainViewModelFactory(private val context: Context) : ViewModelProvider.Factory {
@@ -805,7 +879,8 @@ class MainViewModelFactory(private val context: Context) : ViewModelProvider.Fac
                 },
                 resolveSpeechErrorMessage = { code ->
                     SpeechRecognitionManager.errorMessageForCode(appContext, code)
-                }
+                },
+                descriptionGenerator = Injector.provideGeminiDescriptionGenerator()
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")

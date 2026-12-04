@@ -262,4 +262,44 @@
 
     <string name="settings_developer_mode_title">Entwicklermodus</string>
     <string name="settings_developer_mode_subtitle">Zeigt Testdaten- und Debug-Optionen im Menü</string>
+
+    <!-- Glossary Feature -->
+    <string name="title_activity_glossary">Glossar</string>
+    <string name="drawer_glossary">Glossar</string>
+    <string name="glossary_empty_title">Noch keine Glossar-Einträge</string>
+    <string name="glossary_empty_subtitle">Lege hier Begriffe an oder markiere Wörter im Tagebuch mit ? (z. B. ?Begriff oder ?Zwei_Wörter).</string>
+    <string name="glossary_search_hint">Glossar durchsuchen…</string>
+    <string name="glossary_no_search_results">Keine passenden Glossar-Einträge gefunden.</string>
+    <string name="glossary_add_action">Glossar-Begriff hinzufügen</string>
+    <string name="glossary_edit_action">Bearbeiten</string>
+    <string name="glossary_delete_action">Löschen</string>
+    <string name="glossary_delete_confirm_title">Glossar-Eintrag löschen?</string>
+    <string name="glossary_delete_confirm_message">„%1$s“ wirklich aus dem Glossar löschen? Die Verweise in Tagebucheinträgen bleiben erhalten.</string>
+    <string name="glossary_term_label">Begriff</string>
+    <string name="glossary_aliases_label">Aliase (kommagetrennt)</string>
+    <string name="glossary_aliases_placeholder">z. B. Plural oder gebeugte Formen</string>
+    <string name="glossary_description_label">Erklärung</string>
+    <string name="glossary_suggest_with_gemini">Mit Gemini vorschlagen</string>
+    <string name="glossary_suggesting_with_gemini">Erklärung wird erstellt…</string>
+    <string name="glossary_save_action">Speichern</string>
+    <string name="glossary_cancel_action">Abbrechen</string>
+    <string name="glossary_unknown_badge">Noch nicht im Glossar</string>
+    <string name="glossary_unknown_subtitle">Lege einen neuen Eintrag für „%1$s“ an oder verknüpfe es als Alias mit einem bestehenden Begriff.</string>
+    <string name="glossary_create_new_for_term">Neu anlegen</string>
+    <string name="glossary_link_as_alias">Als Alias verknüpfen</string>
+    <string name="glossary_link_as_alias_search_hint">Bestehenden Begriff wählen…</string>
+    <string name="glossary_no_existing_terms">Noch keine bestehenden Glossar-Einträge vorhanden.</string>
+    <string name="glossary_search_entries_with_term">Einträge suchen</string>
+    <string name="glossary_aliases_prefix">Aliase: %1$s</string>
+    <string name="glossary_saved_toast">Im Glossar gespeichert</string>
+    <string name="glossary_alias_linked_toast">„%1$s“ als Alias mit „%2$s“ verknüpft</string>
+    <string name="glossary_save_and_link_action">Ins Glossar &amp; verlinken</string>
+    <string name="glossary_saved_and_linked_toast">Im Glossar gespeichert und verlinkt</string>
+    <string name="glossary_link_in_editor_action">Mit Glossar verlinken</string>
+    <string name="glossary_link_sheet_title">Mit Glossar verlinken</string>
+    <string name="glossary_link_existing_hint">Wähle einen bestehenden Begriff oder lege einen neuen Glossar-Eintrag an.</string>
+    <string name="glossary_link_inserted_toast">Mit Glossar verlinkt</string>
+    <string name="glossary_term_required_error">Bitte einen Begriff eingeben.</string>
+    <string name="glossary_description_required_error">Bitte eine Erklärung eingeben.</string>
+    <string name="glossary_matched_via_alias">Verknüpft über „%1$s“</string>
 </resources>

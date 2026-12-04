@@ -4,8 +4,12 @@ import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.CategoryDto
 import com.example.voicejournal.data.CreateJournalEntryDto
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GlossaryEntry
+import com.example.voicejournal.data.GlossaryEntryDto
+import com.example.voicejournal.data.GlossaryUtils
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalEntryDto
+import com.example.voicejournal.data.UpsertGlossaryEntryDto
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -58,6 +62,16 @@ class WebServerContractTest {
             schemaName = "CreateJournalEntryDto",
             descriptor = CreateJournalEntryDto.serializer().descriptor
         )
+        assertDtoMatchesOpenApiSchema(
+            yamlLines = yamlLines,
+            schemaName = "GlossaryEntryDto",
+            descriptor = GlossaryEntryDto.serializer().descriptor
+        )
+        assertDtoMatchesOpenApiSchema(
+            yamlLines = yamlLines,
+            schemaName = "UpsertGlossaryEntryDto",
+            descriptor = UpsertGlossaryEntryDto.serializer().descriptor
+        )
     }
 
     @Test
@@ -79,7 +93,9 @@ class WebServerContractTest {
             "/journalentries" to setOf("get", "post"),
             "/journalentries/category/{id}" to setOf("get"),
             "/journalentries/{id}" to setOf("get", "put", "delete"),
-            "/journalentries/{id}/restore" to setOf("post")
+            "/journalentries/{id}/restore" to setOf("post"),
+            "/glossary" to setOf("get", "post"),
+            "/glossary/{id}" to setOf("get", "put", "delete")
         )
         assertEquals(expectedPaths, parseOpenApiPaths(yamlLines))
     }
@@ -369,6 +385,78 @@ class WebServerContractTest {
         assertEquals(HttpStatusCode.BadRequest, putNullStart.status)
     }
 
+    @Test
+    fun glossaryLifecycle_getPostPutDelete_matchesOpenApiContract() = testApplication {
+        val yamlLines = resolveOpenApiFile().readLines()
+        val expectedKeys = parseSchemaProperties(yamlLines, "GlossaryEntryDto")
+        val fakeDataSource = FakeWebServerDataSource()
+
+        application {
+            configureWebServerApi(fakeDataSource)
+        }
+
+        // POST /glossary rejects blank fields
+        val invalidPost = client.post("/glossary") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"term":"   ","description":"Test"}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, invalidPost.status)
+
+        // POST /glossary creates entry
+        val createPayload = UpsertGlossaryEntryDto(
+            term = "Kardiologe",
+            aliases = "Kardiologen, Kardiologin",
+            description = "Facharzt für Herz-Kreislauf-Erkrankungen."
+        )
+        val postResponse = client.post("/glossary") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(UpsertGlossaryEntryDto.serializer(), createPayload))
+        }
+        assertEquals(HttpStatusCode.Created, postResponse.status)
+        val createdJson = json.parseToJsonElement(postResponse.bodyAsText()).jsonObject
+        assertEquals(expectedKeys, createdJson.keys)
+        val createdDto = json.decodeFromString(GlossaryEntryDto.serializer(), postResponse.bodyAsText())
+        assertEquals("Kardiologe", createdDto.term)
+        assertEquals("Kardiologen, Kardiologin", createdDto.aliases)
+
+        // GET /glossary & search filter
+        val listResponse = client.get("/glossary?q=kardiologin")
+        assertEquals(HttpStatusCode.OK, listResponse.status)
+        val listed = json.parseToJsonElement(listResponse.bodyAsText()).jsonArray
+        assertEquals(1, listed.size)
+        assertEquals(expectedKeys, listed.first().jsonObject.keys)
+
+        // GET /glossary/{id}
+        val getResponse = client.get("/glossary/${createdDto.id}")
+        assertEquals(HttpStatusCode.OK, getResponse.status)
+        assertEquals(HttpStatusCode.BadRequest, client.get("/glossary/not-a-uuid").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/glossary/${UUID.randomUUID()}").status)
+
+        // PUT /glossary/{id}
+        val updatePayload = UpsertGlossaryEntryDto(
+            term = "Kardiologe",
+            aliases = "Kardiologen, Herzspezialist",
+            description = "Aktualisierte Erklärung."
+        )
+        val putResponse = client.put("/glossary/${createdDto.id}") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(UpsertGlossaryEntryDto.serializer(), updatePayload))
+        }
+        assertEquals(HttpStatusCode.OK, putResponse.status)
+        val updatedDto = json.decodeFromString(GlossaryEntryDto.serializer(), putResponse.bodyAsText())
+        assertEquals("Aktualisierte Erklärung.", updatedDto.description)
+        assertEquals("Kardiologen, Herzspezialist", updatedDto.aliases)
+        assertEquals(HttpStatusCode.NotFound, client.put("/glossary/${UUID.randomUUID()}") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(UpsertGlossaryEntryDto.serializer(), updatePayload))
+        }.status)
+
+        // DELETE /glossary/{id}
+        assertEquals(HttpStatusCode.NoContent, client.delete("/glossary/${createdDto.id}").status)
+        assertEquals(HttpStatusCode.NotFound, client.delete("/glossary/${createdDto.id}").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/glossary/${createdDto.id}").status)
+    }
+
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     private fun assertDtoMatchesOpenApiSchema(
         yamlLines: List<String>,
@@ -603,6 +691,45 @@ class WebServerContractTest {
             entries[entryId] = existing.copy(
                 entry = existing.entry.copy(deletedAt = null)
             )
+        }
+
+        private val glossary = linkedMapOf<UUID, GlossaryEntry>()
+
+        override suspend fun getAllGlossaryEntriesList(): List<GlossaryEntry> =
+            glossary.values.sortedBy { it.normalizedTerm }
+
+        override suspend fun getGlossaryEntryById(id: UUID): GlossaryEntry? =
+            glossary[id]
+
+        override suspend fun saveGlossaryEntry(
+            term: String,
+            description: String,
+            aliases: String,
+            existingId: UUID?
+        ): GlossaryEntry {
+            val cleanTerm = GlossaryUtils.displayTerm(term)
+            val normalized = GlossaryUtils.normalizeKey(cleanTerm)
+            val cleanAliases = GlossaryUtils.formatAliases(GlossaryUtils.parseAliases(aliases))
+            val now = System.currentTimeMillis()
+            val targetId = existingId
+                ?: glossary.values.firstOrNull { it.normalizedTerm == normalized }?.id
+                ?: UUID.randomUUID()
+            val prev = glossary[targetId]
+            val saved = GlossaryEntry(
+                id = targetId,
+                term = cleanTerm,
+                normalizedTerm = normalized,
+                aliases = cleanAliases,
+                description = description.trim(),
+                createdAt = prev?.createdAt ?: now,
+                updatedAt = now
+            )
+            glossary[targetId] = saved
+            return saved
+        }
+
+        override suspend fun deleteGlossaryEntry(id: UUID) {
+            glossary.remove(id)
         }
     }
 }

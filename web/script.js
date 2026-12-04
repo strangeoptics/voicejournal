@@ -243,6 +243,110 @@ function matchesSearchQuery(content, query) {
 }
 
 /**
+ * Matches compact mobile-friendly glossary tokens (`?Wort`, `?Morbus_Crohn`, `?Beta-Blocker`)
+ * matching `EntryMarkupFormatter.GLOSSARY_TOKEN_REGEX` in Android.
+ */
+const GLOSSARY_TOKEN_REGEX = /(?<=^|[\s(\[{"„‚'«»“])\?([\p{L}](?:[\p{L}\p{N}]|[_-][\p{L}\p{N}])*)/gu;
+
+/**
+ * Normalizes a glossary term or alias for lookup.
+ * @param {string} raw
+ * @returns {string}
+ */
+function normalizeGlossaryKey(raw) {
+    return raw
+        .trim()
+        .replace(/^\?+/, '')
+        .replace(/_/g, ' ')
+        .replace(/\s+/g, ' ')
+        .toLocaleLowerCase('de-DE');
+}
+
+/**
+ * Formats a raw glossary term or markup token for display (strips leading `?`, converts `_` to space).
+ * @param {string} raw
+ * @returns {string}
+ */
+function displayGlossaryTerm(raw) {
+    return raw
+        .trim()
+        .replace(/^\?+/, '')
+        .replace(/_/g, ' ')
+        .replace(/\s+/g, ' ');
+}
+
+/**
+ * Parses comma-/semicolon-/newline-separated aliases into deduplicated display strings.
+ * @param {string | null | undefined} raw
+ * @returns {string[]}
+ */
+function parseGlossaryAliases(raw) {
+    if (!raw) return [];
+    /** @type {string[]} */
+    const result = [];
+    /** @type {Set<string>} */
+    const seen = new Set();
+    for (const part of raw.split(/[,;\n]/)) {
+        const display = displayGlossaryTerm(part);
+        const norm = normalizeGlossaryKey(display);
+        if (norm && !seen.has(norm)) {
+            seen.add(norm);
+            result.push(display);
+        }
+    }
+    return result;
+}
+
+/**
+ * Merges a new alias into an existing comma-separated alias string without duplicates.
+ * @param {string | null | undefined} existingRaw
+ * @param {string} newAlias
+ * @returns {string}
+ */
+function mergeGlossaryAliases(existingRaw, newAlias) {
+    const existing = parseGlossaryAliases(existingRaw);
+    const cleanNew = displayGlossaryTerm(newAlias);
+    const normNew = normalizeGlossaryKey(cleanNew);
+    if (!normNew) return existing.join(', ');
+    if (existing.some((a) => normalizeGlossaryKey(a) === normNew)) {
+        return existing.join(', ');
+    }
+    return [...existing, cleanNew].join(', ');
+}
+
+/**
+ * Builds a normalized lookup map from glossary entries (primary terms take precedence over aliases).
+ * @param {GlossaryEntryDto[]} entries
+ * @returns {Map<string, GlossaryEntryDto>}
+ */
+function buildGlossaryIndex(entries) {
+    /** @type {Map<string, GlossaryEntryDto>} */
+    const map = new Map();
+    for (const entry of entries) {
+        for (const alias of parseGlossaryAliases(entry.aliases)) {
+            const key = normalizeGlossaryKey(alias);
+            if (key && !map.has(key)) {
+                map.set(key, entry);
+            }
+        }
+    }
+    for (const entry of entries) {
+        const key = normalizeGlossaryKey(entry.term);
+        if (key) {
+            map.set(key, entry);
+        }
+    }
+    return map;
+}
+
+/**
+ * @typedef {{
+ *   index: Map<string, GlossaryEntryDto>,
+ *   onTermClick: (match: { displayText: string, normalizedKey: string }) => void
+ * }} GlossaryRenderContext
+ */
+
+/**
  * Appends text into `parent`, wrapping search matches in `<mark class="search-highlight">`
  * using DOM text nodes only (XSS-safe).
  * @param {HTMLElement} parent
@@ -250,8 +354,9 @@ function matchesSearchQuery(content, query) {
  * @param {RegExp | null} highlightRegex
  */
 function appendHighlightedText(parent, text, highlightRegex) {
+    if (!text) return;
     if (!highlightRegex) {
-        parent.textContent = text;
+        parent.appendChild(document.createTextNode(text));
         return;
     }
     highlightRegex.lastIndex = 0;
@@ -278,13 +383,70 @@ function appendHighlightedText(parent, text, highlightRegex) {
 }
 
 /**
- * Renders entry content into a container element, converting `# ` / `## ` headings
- * and `+ ` / `- ` / `* ` lists into semantic elements while keeping all text safely escaped via textContent.
+ * Appends inline text into `parent`, converting `?Term` / `?Term_Word` glossary tokens into
+ * clickable buttons while preserving search highlighting and XSS safety.
+ * @param {HTMLElement} parent
+ * @param {string} text
+ * @param {RegExp | null} highlightRegex
+ * @param {GlossaryRenderContext | null} glossaryContext
+ */
+function appendInlineMarkupText(parent, text, highlightRegex, glossaryContext) {
+    if (!glossaryContext || !text.includes('?')) {
+        appendHighlightedText(parent, text, highlightRegex);
+        return;
+    }
+
+    GLOSSARY_TOKEN_REGEX.lastIndex = 0;
+    let lastIndex = 0;
+    /** @type {RegExpExecArray | null} */
+    let match;
+    while ((match = GLOSSARY_TOKEN_REGEX.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+            appendHighlightedText(parent, text.slice(lastIndex, match.index), highlightRegex);
+        }
+        const rawTerm = match[1];
+        const displayText = displayGlossaryTerm(rawTerm);
+        const normalizedKey = normalizeGlossaryKey(rawTerm);
+        const resolved = glossaryContext.index.get(normalizedKey) || null;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.classList.add('glossary-link');
+        if (!resolved) {
+            btn.classList.add('glossary-link-unknown');
+            btn.title = 'Noch nicht im Glossar – klicken zum Anlegen oder Verknüpfen';
+        } else {
+            btn.title = resolved.term;
+        }
+        appendHighlightedText(btn, displayText, highlightRegex);
+
+        btn.addEventListener('mousedown', (e) => e.stopPropagation());
+        btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            glossaryContext.onTermClick({ displayText, normalizedKey });
+        });
+
+        parent.appendChild(btn);
+        lastIndex = match.index + match[0].length;
+    }
+
+    if (lastIndex < text.length) {
+        appendHighlightedText(parent, text.slice(lastIndex), highlightRegex);
+    }
+}
+
+/**
+ * Renders entry content into a container element, converting `# ` / `## ` headings,
+ * `+ ` / `- ` / `* ` lists, and `?Term` glossary references into semantic elements
+ * while keeping all text safely escaped via textContent/TextNodes.
  * @param {HTMLElement} container
  * @param {string} rawContent
  * @param {string} [searchQuery='']
+ * @param {GlossaryRenderContext | null} [glossaryContext=null]
  */
-function renderEntryContent(container, rawContent, searchQuery = '') {
+function renderEntryContent(container, rawContent, searchQuery = '', glossaryContext = null) {
+    container.dataset.rawContent = rawContent;
     container.textContent = '';
     const highlightRegex = buildSearchHighlightRegex(searchQuery);
     const lines = rawContent.split('\n');
@@ -308,7 +470,7 @@ function renderEntryContent(container, rawContent, searchQuery = '') {
         if (bodyBuffer.length > 0) {
             const p = document.createElement('div');
             p.classList.add('entry-paragraph');
-            appendHighlightedText(p, bodyBuffer.join('\n'), highlightRegex);
+            appendInlineMarkupText(p, bodyBuffer.join('\n'), highlightRegex, glossaryContext);
             container.appendChild(p);
         }
         for (let i = 0; i < trailingBlankLines; i++) {
@@ -330,7 +492,7 @@ function renderEntryContent(container, rawContent, searchQuery = '') {
         for (const item of bulletBuffer) {
             const li = document.createElement('li');
             li.classList.add('entry-list-item', `entry-list-indent-${item.indentLevel}`);
-            appendHighlightedText(li, item.text, highlightRegex);
+            appendInlineMarkupText(li, item.text, highlightRegex, glossaryContext);
             ul.appendChild(li);
         }
         container.appendChild(ul);
@@ -352,7 +514,7 @@ function renderEntryContent(container, rawContent, searchQuery = '') {
             if (hasRenderedBlock && !lastBodyEndedWithBlankLine) {
                 headingEl.classList.add('entry-heading-spaced');
             }
-            appendHighlightedText(headingEl, parsed.text, highlightRegex);
+            appendInlineMarkupText(headingEl, parsed.text, highlightRegex, glossaryContext);
             container.appendChild(headingEl);
             hasRenderedBlock = true;
             lastBodyEndedWithBlankLine = false;
@@ -386,6 +548,18 @@ function initVoiceJournalApp() {
     const apiUrlInput = requireElementById('api-url');
     /** @type {HTMLButtonElement} */
     const refreshApiButton = requireElementById('refresh-api');
+    /** @type {HTMLButtonElement} */
+    const glossaryToggle = requireElementById('glossary-toggle');
+    /** @type {HTMLDivElement} */
+    const glossaryModal = requireElementById('glossary-modal');
+    /** @type {HTMLElement} */
+    const glossaryCloseButton = requireElementById('glossary-close-button');
+    /** @type {HTMLHeadingElement} */
+    const glossaryModalTitle = requireElementById('glossary-modal-title');
+    /** @type {HTMLDivElement} */
+    const glossaryModalError = requireElementById('glossary-modal-error');
+    /** @type {HTMLDivElement} */
+    const glossaryModalBody = requireElementById('glossary-modal-body');
     /** @type {HTMLButtonElement} */
     const settingsToggle = requireElementById('settings-toggle');
     /** @type {HTMLDivElement} */
@@ -807,6 +981,589 @@ function initVoiceJournalApp() {
     let modalRequestToken = 0;
     /** @type {CategoryDto[]} */
     let allCategories = [];
+    /** @type {GlossaryEntryDto[]} */
+    let allGlossaryEntries = [];
+    /** @type {Map<string, GlossaryEntryDto>} */
+    let glossaryIndex = new Map();
+    /** @type {AbortController | null} */
+    let activeGlossaryAbortController = null;
+
+    /**
+     * @returns {GlossaryRenderContext}
+     */
+    function getGlossaryRenderContext() {
+        return {
+            index: glossaryIndex,
+            onTermClick: (match) => {
+                openGlossaryLookupModal(match.displayText, match.normalizedKey);
+            }
+        };
+    }
+
+    function rerenderVisibleEntryContents() {
+        const ctx = getGlossaryRenderContext();
+        const nodes = journalEntriesContainer.querySelectorAll('.entry-content');
+        nodes.forEach((node) => {
+            if (node instanceof HTMLElement && typeof node.dataset.rawContent === 'string') {
+                renderEntryContent(node, node.dataset.rawContent, currentSearchQuery, ctx);
+            }
+        });
+    }
+
+    /**
+     * Updates local glossary state and refreshes inline links on visible entries.
+     * @param {GlossaryEntryDto[]} entries
+     */
+    function setGlossaryEntries(entries) {
+        allGlossaryEntries = [...entries].sort((a, b) =>
+            normalizeGlossaryKey(a.term).localeCompare(normalizeGlossaryKey(b.term), 'de')
+        );
+        glossaryIndex = buildGlossaryIndex(allGlossaryEntries);
+        rerenderVisibleEntryContents();
+    }
+
+    async function fetchGlossary() {
+        if (activeGlossaryAbortController) {
+            activeGlossaryAbortController.abort();
+        }
+        const controller = new AbortController();
+        activeGlossaryAbortController = controller;
+        try {
+            const entries = await apiClient.getGlossary('', controller.signal);
+            setGlossaryEntries(entries);
+        } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') {
+                return;
+            }
+            console.warn('Glossar konnte nicht geladen werden:', error);
+        }
+    }
+
+    /**
+     * @param {string} message
+     */
+    function showGlossaryError(message) {
+        glossaryModalError.textContent = message;
+        glossaryModalError.hidden = false;
+    }
+
+    function clearGlossaryError() {
+        glossaryModalError.textContent = '';
+        glossaryModalError.hidden = true;
+    }
+
+    function closeGlossaryModal() {
+        glossaryModal.style.display = 'none';
+        clearGlossaryError();
+    }
+
+    /**
+     * Triggers the web client's main entry search for a glossary term.
+     * @param {string} term
+     */
+    function searchJournalEntriesForTerm(term) {
+        closeGlossaryModal();
+        setSearchPanelOpen(true, { focusInput: false });
+        searchInput.value = term;
+        setCurrentSearchQuery(term);
+        updateSearchControlsUi();
+        if (currentCategoryFilter !== null) {
+            fetchJournalEntries(currentCategoryFilter, false);
+        } else {
+            categorySelect.value = CATEGORY_ALL_FILTER;
+            fetchJournalEntries(CATEGORY_ALL_FILTER, false);
+        }
+    }
+
+    /**
+     * Opens the glossary browser/management view.
+     * @param {string} [initialFilter='']
+     */
+    function openGlossaryListModal(initialFilter = '') {
+        clearGlossaryError();
+        glossaryModalTitle.textContent = 'Glossar';
+        glossaryModalBody.textContent = '';
+
+        const toolbar = document.createElement('div');
+        toolbar.classList.add('glossary-toolbar');
+
+        const filterInput = document.createElement('input');
+        filterInput.type = 'search';
+        filterInput.placeholder = 'Glossar durchsuchen...';
+        filterInput.value = initialFilter;
+
+        const addButton = document.createElement('button');
+        addButton.type = 'button';
+        addButton.classList.add('glossary-btn', 'glossary-btn-primary');
+        addButton.textContent = '+ Neu';
+        addButton.addEventListener('click', () => {
+            openGlossaryEditorModal({ initialTerm: filterInput.value.trim(), returnToLookup: false });
+        });
+
+        toolbar.appendChild(filterInput);
+        toolbar.appendChild(addButton);
+        glossaryModalBody.appendChild(toolbar);
+
+        const listContainer = document.createElement('div');
+        listContainer.classList.add('glossary-list');
+        glossaryModalBody.appendChild(listContainer);
+
+        const renderList = () => {
+            listContainer.textContent = '';
+            const query = filterInput.value.trim();
+            const normQuery = normalizeGlossaryKey(query);
+            const lowerQuery = query.toLocaleLowerCase('de-DE');
+
+            const filtered = normQuery
+                ? allGlossaryEntries.filter((entry) =>
+                    normalizeGlossaryKey(entry.term).includes(normQuery) ||
+                    normalizeGlossaryKey(entry.aliases || '').includes(normQuery) ||
+                    entry.description.toLocaleLowerCase('de-DE').includes(lowerQuery)
+                )
+                : allGlossaryEntries;
+
+            if (allGlossaryEntries.length === 0) {
+                const empty = document.createElement('div');
+                empty.classList.add('glossary-empty');
+                empty.textContent = 'Noch keine Glossar-Einträge vorhanden. Schreibe ?Wort oder ?Zwei_Worte in einen Eintrag oder lege hier einen Begriff an.';
+                listContainer.appendChild(empty);
+                return;
+            }
+            if (filtered.length === 0) {
+                const empty = document.createElement('div');
+                empty.classList.add('glossary-empty');
+                empty.textContent = 'Keine passenden Glossar-Einträge gefunden.';
+                listContainer.appendChild(empty);
+                return;
+            }
+
+            const ctx = getGlossaryRenderContext();
+            for (const entry of filtered) {
+                const card = document.createElement('div');
+                card.classList.add('glossary-card');
+
+                const header = document.createElement('div');
+                header.classList.add('glossary-card-header');
+
+                const titleBlock = document.createElement('div');
+                const termEl = document.createElement('div');
+                termEl.classList.add('glossary-card-term');
+                termEl.textContent = entry.term;
+                titleBlock.appendChild(termEl);
+
+                const aliases = parseGlossaryAliases(entry.aliases);
+                if (aliases.length > 0) {
+                    const aliasEl = document.createElement('div');
+                    aliasEl.classList.add('glossary-card-aliases');
+                    aliasEl.textContent = `Aliase: ${aliases.join(', ')}`;
+                    titleBlock.appendChild(aliasEl);
+                }
+
+                const actions = document.createElement('div');
+                actions.classList.add('glossary-card-actions');
+
+                const searchBtn = document.createElement('button');
+                searchBtn.type = 'button';
+                searchBtn.classList.add('glossary-btn', 'glossary-btn-small');
+                searchBtn.textContent = 'Suchen';
+                searchBtn.addEventListener('click', () => searchJournalEntriesForTerm(entry.term));
+
+                const editBtn = document.createElement('button');
+                editBtn.type = 'button';
+                editBtn.classList.add('glossary-btn', 'glossary-btn-small');
+                editBtn.textContent = 'Bearbeiten';
+                editBtn.addEventListener('click', () => {
+                    openGlossaryEditorModal({ entry, returnToLookup: false });
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.classList.add('glossary-btn', 'glossary-btn-danger', 'glossary-btn-small');
+                delBtn.textContent = 'Löschen';
+                delBtn.addEventListener('click', async () => {
+                    if (!confirm(`"${entry.term}" wirklich aus dem Glossar löschen?`)) return;
+                    clearGlossaryError();
+                    try {
+                        await apiClient.deleteGlossaryEntry(entry.id);
+                        setGlossaryEntries(allGlossaryEntries.filter((e) => e.id !== entry.id));
+                        renderList();
+                    } catch (err) {
+                        console.error('Glossar-Löschfehler:', err);
+                        showGlossaryError('Fehler beim Löschen des Glossar-Eintrags.');
+                    }
+                });
+
+                actions.appendChild(searchBtn);
+                actions.appendChild(editBtn);
+                actions.appendChild(delBtn);
+
+                header.appendChild(titleBlock);
+                header.appendChild(actions);
+                card.appendChild(header);
+
+                const descEl = document.createElement('div');
+                descEl.classList.add('glossary-card-description');
+                renderEntryContent(descEl, entry.description, '', ctx);
+                card.appendChild(descEl);
+
+                listContainer.appendChild(card);
+            }
+        };
+
+        filterInput.addEventListener('input', renderList);
+        renderList();
+        glossaryModal.style.display = 'block';
+    }
+
+    /**
+     * Opens the lookup modal for a clicked `?Term` token (resolved or unknown).
+     * @param {string} displayText
+     * @param {string} normalizedKey
+     */
+    function openGlossaryLookupModal(displayText, normalizedKey) {
+        clearGlossaryError();
+        glossaryModalBody.textContent = '';
+
+        const resolved = glossaryIndex.get(normalizedKey) || null;
+        if (resolved) {
+            glossaryModalTitle.textContent = resolved.term;
+
+            if (normalizeGlossaryKey(resolved.term) !== normalizedKey) {
+                const matchedNote = document.createElement('div');
+                matchedNote.style.fontSize = '0.85em';
+                matchedNote.style.color = '#6b7280';
+                matchedNote.style.marginBottom = '6px';
+                matchedNote.textContent = `Verknüpft über „${displayText}“`;
+                glossaryModalBody.appendChild(matchedNote);
+            }
+
+            const aliases = parseGlossaryAliases(resolved.aliases);
+            if (aliases.length > 0) {
+                const aliasEl = document.createElement('div');
+                aliasEl.classList.add('glossary-card-aliases');
+                aliasEl.style.marginBottom = '10px';
+                aliasEl.textContent = `Aliase: ${aliases.join(', ')}`;
+                glossaryModalBody.appendChild(aliasEl);
+            }
+
+            const descEl = document.createElement('div');
+            descEl.classList.add('glossary-card-description');
+            renderEntryContent(descEl, resolved.description, '', getGlossaryRenderContext());
+            glossaryModalBody.appendChild(descEl);
+
+            const actions = document.createElement('div');
+            actions.classList.add('glossary-actions-row');
+
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.classList.add('glossary-btn', 'glossary-btn-primary');
+            editBtn.textContent = 'Bearbeiten';
+            editBtn.addEventListener('click', () => {
+                openGlossaryEditorModal({ entry: resolved, returnToLookup: true });
+            });
+
+            const searchBtn = document.createElement('button');
+            searchBtn.type = 'button';
+            searchBtn.classList.add('glossary-btn');
+            searchBtn.textContent = 'Einträge durchsuchen';
+            searchBtn.addEventListener('click', () => searchJournalEntriesForTerm(resolved.term));
+
+            const allBtn = document.createElement('button');
+            allBtn.type = 'button';
+            allBtn.classList.add('glossary-btn');
+            allBtn.textContent = 'Alle Begriffe';
+            allBtn.addEventListener('click', () => openGlossaryListModal());
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.classList.add('glossary-btn', 'glossary-btn-danger');
+            delBtn.textContent = 'Löschen';
+            delBtn.addEventListener('click', async () => {
+                if (!confirm(`"${resolved.term}" wirklich aus dem Glossar löschen?`)) return;
+                clearGlossaryError();
+                try {
+                    await apiClient.deleteGlossaryEntry(resolved.id);
+                    setGlossaryEntries(allGlossaryEntries.filter((e) => e.id !== resolved.id));
+                    closeGlossaryModal();
+                } catch (err) {
+                    console.error('Glossar-Löschfehler:', err);
+                    showGlossaryError('Fehler beim Löschen des Glossar-Eintrags.');
+                }
+            });
+
+            actions.appendChild(editBtn);
+            actions.appendChild(searchBtn);
+            actions.appendChild(allBtn);
+            actions.appendChild(delBtn);
+            glossaryModalBody.appendChild(actions);
+        } else {
+            glossaryModalTitle.textContent = displayText;
+
+            const badge = document.createElement('div');
+            badge.classList.add('glossary-badge-unknown');
+            badge.textContent = 'Noch nicht im Glossar';
+            glossaryModalBody.appendChild(badge);
+
+            const info = document.createElement('p');
+            info.style.margin = '0 0 12px 0';
+            info.style.color = '#4b5563';
+            info.textContent = `Lege einen neuen Glossar-Eintrag für „${displayText}“ an oder verknüpfe es als Alias mit einem bestehenden Begriff.`;
+            glossaryModalBody.appendChild(info);
+
+            const actions = document.createElement('div');
+            actions.classList.add('glossary-actions-row');
+
+            const createBtn = document.createElement('button');
+            createBtn.type = 'button';
+            createBtn.classList.add('glossary-btn', 'glossary-btn-primary');
+            createBtn.textContent = 'Neu anlegen';
+            createBtn.addEventListener('click', () => {
+                openGlossaryEditorModal({ initialTerm: displayText, returnToLookup: true });
+            });
+            actions.appendChild(createBtn);
+
+            if (allGlossaryEntries.length > 0) {
+                const aliasBtn = document.createElement('button');
+                aliasBtn.type = 'button';
+                aliasBtn.classList.add('glossary-btn');
+                aliasBtn.textContent = 'Als Alias verknüpfen';
+                aliasBtn.addEventListener('click', () => openGlossaryLinkAliasModal(displayText));
+                actions.appendChild(aliasBtn);
+            }
+
+            const searchBtn = document.createElement('button');
+            searchBtn.type = 'button';
+            searchBtn.classList.add('glossary-btn');
+            searchBtn.textContent = 'Einträge durchsuchen';
+            searchBtn.addEventListener('click', () => searchJournalEntriesForTerm(displayText));
+            actions.appendChild(searchBtn);
+
+            glossaryModalBody.appendChild(actions);
+        }
+
+        glossaryModal.style.display = 'block';
+    }
+
+    /**
+     * Opens the picker to link an unknown term as an alias to an existing glossary entry.
+     * @param {string} aliasToLink
+     */
+    function openGlossaryLinkAliasModal(aliasToLink) {
+        clearGlossaryError();
+        glossaryModalTitle.textContent = `Alias verknüpfen: ${aliasToLink}`;
+        glossaryModalBody.textContent = '';
+
+        const toolbar = document.createElement('div');
+        toolbar.classList.add('glossary-toolbar');
+        const filterInput = document.createElement('input');
+        filterInput.type = 'search';
+        filterInput.placeholder = 'Bestehenden Begriff wählen...';
+        toolbar.appendChild(filterInput);
+        glossaryModalBody.appendChild(toolbar);
+
+        const listContainer = document.createElement('div');
+        listContainer.classList.add('glossary-list');
+        glossaryModalBody.appendChild(listContainer);
+
+        const renderTargets = () => {
+            listContainer.textContent = '';
+            const norm = normalizeGlossaryKey(filterInput.value);
+            const matches = norm
+                ? allGlossaryEntries.filter((e) =>
+                    normalizeGlossaryKey(e.term).includes(norm) ||
+                    normalizeGlossaryKey(e.aliases || '').includes(norm)
+                )
+                : allGlossaryEntries;
+
+            if (matches.length === 0) {
+                const empty = document.createElement('div');
+                empty.classList.add('glossary-empty');
+                empty.textContent = 'Keine passenden Begriffe gefunden.';
+                listContainer.appendChild(empty);
+                return;
+            }
+
+            for (const target of matches) {
+                const card = document.createElement('div');
+                card.classList.add('glossary-card');
+                card.style.cursor = 'pointer';
+
+                const termEl = document.createElement('div');
+                termEl.classList.add('glossary-card-term');
+                termEl.textContent = target.term;
+                card.appendChild(termEl);
+
+                const descEl = document.createElement('div');
+                descEl.classList.add('glossary-card-description');
+                descEl.textContent = target.description.length > 140
+                    ? `${target.description.slice(0, 140)}…`
+                    : target.description;
+                card.appendChild(descEl);
+
+                card.addEventListener('click', async () => {
+                    clearGlossaryError();
+                    try {
+                        const updatedAliases = mergeGlossaryAliases(target.aliases, aliasToLink);
+                        const saved = await apiClient.updateGlossaryEntry(target.id, {
+                            term: target.term,
+                            aliases: updatedAliases,
+                            description: target.description
+                        });
+                        setGlossaryEntries(
+                            allGlossaryEntries.map((e) => (e.id === saved.id ? saved : e))
+                        );
+                        openGlossaryLookupModal(aliasToLink, normalizeGlossaryKey(aliasToLink));
+                    } catch (err) {
+                        console.error('Alias-Verknüpfung fehlgeschlagen:', err);
+                        showGlossaryError('Fehler beim Verknüpfen des Alias.');
+                    }
+                });
+
+                listContainer.appendChild(card);
+            }
+        };
+
+        filterInput.addEventListener('input', renderTargets);
+        renderTargets();
+
+        const actions = document.createElement('div');
+        actions.classList.add('glossary-actions-row');
+        const backBtn = document.createElement('button');
+        backBtn.type = 'button';
+        backBtn.classList.add('glossary-btn');
+        backBtn.textContent = 'Zurück';
+        backBtn.addEventListener('click', () => {
+            openGlossaryLookupModal(aliasToLink, normalizeGlossaryKey(aliasToLink));
+        });
+        actions.appendChild(backBtn);
+        glossaryModalBody.appendChild(actions);
+
+        glossaryModal.style.display = 'block';
+    }
+
+    /**
+     * Opens the create/edit form inside the glossary modal.
+     * @param {{ entry?: GlossaryEntryDto | null, initialTerm?: string, returnToLookup?: boolean }} options
+     */
+    function openGlossaryEditorModal(options) {
+        const editing = options.entry || null;
+        clearGlossaryError();
+        glossaryModalTitle.textContent = editing ? 'Glossar-Eintrag bearbeiten' : 'Neuer Glossar-Eintrag';
+        glossaryModalBody.textContent = '';
+
+        const form = document.createElement('form');
+        form.classList.add('glossary-form');
+
+        const termLabel = document.createElement('label');
+        termLabel.textContent = 'Begriff';
+        const termInput = document.createElement('input');
+        termInput.type = 'text';
+        termInput.required = true;
+        termInput.value = editing ? editing.term : (options.initialTerm || '');
+        termLabel.appendChild(termInput);
+
+        const aliasesLabel = document.createElement('label');
+        aliasesLabel.textContent = 'Aliase (kommagetrennt, z. B. Beugungen)';
+        const aliasesInput = document.createElement('input');
+        aliasesInput.type = 'text';
+        aliasesInput.placeholder = 'z. B. Kardiologen, Kardiologin';
+        aliasesInput.value = editing ? (editing.aliases || '') : '';
+        aliasesLabel.appendChild(aliasesInput);
+
+        const descLabel = document.createElement('label');
+        descLabel.textContent = 'Erklärung';
+        const descInput = document.createElement('textarea');
+        descInput.rows = 5;
+        descInput.required = true;
+        descInput.value = editing ? editing.description : '';
+        descLabel.appendChild(descInput);
+
+        const actions = document.createElement('div');
+        actions.classList.add('glossary-actions-row');
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'submit';
+        saveBtn.classList.add('glossary-btn', 'glossary-btn-primary');
+        saveBtn.textContent = 'Speichern';
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.classList.add('glossary-btn');
+        cancelBtn.textContent = 'Abbrechen';
+        cancelBtn.addEventListener('click', () => {
+            if (options.returnToLookup && editing) {
+                openGlossaryLookupModal(editing.term, normalizeGlossaryKey(editing.term));
+            } else if (options.returnToLookup && options.initialTerm) {
+                openGlossaryLookupModal(options.initialTerm, normalizeGlossaryKey(options.initialTerm));
+            } else {
+                openGlossaryListModal();
+            }
+        });
+
+        actions.appendChild(saveBtn);
+        actions.appendChild(cancelBtn);
+
+        form.appendChild(termLabel);
+        form.appendChild(aliasesLabel);
+        form.appendChild(descLabel);
+        form.appendChild(actions);
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            clearGlossaryError();
+            const term = displayGlossaryTerm(termInput.value);
+            const aliases = aliasesInput.value.trim();
+            const description = descInput.value.trim();
+            if (!term || !description) {
+                showGlossaryError('Bitte Begriff und Erklärung eingeben.');
+                return;
+            }
+            saveBtn.disabled = true;
+            try {
+                /** @type {GlossaryEntryDto} */
+                let saved;
+                if (editing) {
+                    saved = await apiClient.updateGlossaryEntry(editing.id, {
+                        term,
+                        aliases,
+                        description
+                    });
+                    setGlossaryEntries(
+                        allGlossaryEntries.map((item) => (item.id === saved.id ? saved : item))
+                    );
+                } else {
+                    saved = await apiClient.createGlossaryEntry({
+                        term,
+                        aliases,
+                        description
+                    });
+                    const exists = allGlossaryEntries.some((item) => item.id === saved.id);
+                    setGlossaryEntries(
+                        exists
+                            ? allGlossaryEntries.map((item) => (item.id === saved.id ? saved : item))
+                            : [...allGlossaryEntries, saved]
+                    );
+                }
+                if (options.returnToLookup) {
+                    openGlossaryLookupModal(saved.term, normalizeGlossaryKey(saved.term));
+                } else {
+                    openGlossaryListModal();
+                }
+            } catch (err) {
+                console.error('Glossar-Speicherfehler:', err);
+                showGlossaryError('Fehler beim Speichern des Glossar-Eintrags.');
+                saveBtn.disabled = false;
+            }
+        });
+
+        glossaryModalBody.appendChild(form);
+        glossaryModal.style.display = 'block';
+        if (termInput.value) {
+            descInput.focus();
+        } else {
+            termInput.focus();
+        }
+    }
 
     // Kategorien laden und Dropdown füllen
     async function fetchCategories() {
@@ -1172,7 +1929,7 @@ function initVoiceJournalApp() {
 
             const content = document.createElement('div');
             content.classList.add('entry-content');
-            renderEntryContent(content, entry.content, searchQuery);
+            renderEntryContent(content, entry.content, searchQuery, getGlossaryRenderContext());
 
             if (isCheckable) {
                 // Wrapper für Checkbox und Content
@@ -1363,6 +2120,7 @@ function initVoiceJournalApp() {
             hasMore = false;
 
             fetchCategories();
+            fetchGlossary();
         }
     });
 
@@ -1598,7 +2356,12 @@ function initVoiceJournalApp() {
                     const timestampElement = entryElement.querySelector('.timestamp');
 
                     if (contentElement instanceof HTMLElement) {
-                        renderEntryContent(contentElement, savedEntry.content, currentSearchQuery);
+                        renderEntryContent(
+                            contentElement,
+                            savedEntry.content,
+                            currentSearchQuery,
+                            getGlossaryRenderContext()
+                        );
                     }
                     if (timestampElement) {
                         timestampElement.textContent = formatTimeRange(
@@ -1708,6 +2471,17 @@ function initVoiceJournalApp() {
         if (event.target === modal) {
             closeEditModal();
         }
+        if (event.target === glossaryModal) {
+            closeGlossaryModal();
+        }
+    });
+
+    glossaryToggle.addEventListener('click', () => openGlossaryListModal());
+    glossaryCloseButton.addEventListener('click', closeGlossaryModal);
+    window.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && glossaryModal.style.display === 'block') {
+            closeGlossaryModal();
+        }
     });
 
     // Suchzustand aus SessionStorage wiederherstellen (bleibt bei Refresh erhalten)
@@ -1721,8 +2495,9 @@ function initVoiceJournalApp() {
         setSearchPanelOpen(true, { focusInput: false });
     }
 
-    // Initiales Laden der Kategorien (stellt anschließend die zuletzt gewählte Kategorie wieder her)
+    // Initiales Laden der Kategorien und des Glossars
     fetchCategories();
+    fetchGlossary();
 }
 
 if (document.readyState === 'loading') {

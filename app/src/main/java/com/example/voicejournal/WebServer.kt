@@ -3,9 +3,12 @@ package com.example.voicejournal
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.CreateJournalEntryDto
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GlossaryEntry
+import com.example.voicejournal.data.GlossaryUtils
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalEntryDto
 import com.example.voicejournal.data.JournalRepository
+import com.example.voicejournal.data.UpsertGlossaryEntryDto
 import com.example.voicejournal.data.toDto
 import com.example.voicejournal.util.TimeZoneUtils
 import io.ktor.http.HttpHeaders
@@ -55,6 +58,15 @@ internal interface WebServerDataSource {
     suspend fun update(entry: JournalEntry, categories: List<Category>)
     suspend fun softDeleteEntry(entryId: UUID)
     suspend fun restoreEntry(entryId: UUID)
+    suspend fun getAllGlossaryEntriesList(): List<GlossaryEntry>
+    suspend fun getGlossaryEntryById(id: UUID): GlossaryEntry?
+    suspend fun saveGlossaryEntry(
+        term: String,
+        description: String,
+        aliases: String = "",
+        existingId: UUID? = null
+    ): GlossaryEntry
+    suspend fun deleteGlossaryEntry(id: UUID)
 }
 
 private class RepositoryWebServerDataSource(
@@ -102,6 +114,27 @@ private class RepositoryWebServerDataSource(
 
     override suspend fun restoreEntry(entryId: UUID) =
         repository.restoreEntries(setOf(entryId))
+
+    override suspend fun getAllGlossaryEntriesList(): List<GlossaryEntry> =
+        repository.getAllGlossaryEntriesList()
+
+    override suspend fun getGlossaryEntryById(id: UUID): GlossaryEntry? =
+        repository.getGlossaryEntryById(id)
+
+    override suspend fun saveGlossaryEntry(
+        term: String,
+        description: String,
+        aliases: String,
+        existingId: UUID?
+    ): GlossaryEntry = repository.saveGlossaryEntry(
+        term = term,
+        description = description,
+        aliases = aliases,
+        existingId = existingId
+    )
+
+    override suspend fun deleteGlossaryEntry(id: UUID) =
+        repository.deleteGlossaryEntry(id)
 }
 
 class WebServer(private val repository: JournalRepository) {
@@ -338,6 +371,105 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
                     "Could not retrieve the restored entry."
                 )
             }
+        }
+        get("/glossary") {
+            val query = call.request.queryParameters["q"]?.trim()?.takeIf { it.isNotEmpty() }
+            val entries = dataSource.getAllGlossaryEntriesList()
+            val filtered = if (query == null) {
+                entries
+            } else {
+                val normalizedQuery = GlossaryUtils.normalizeKey(query)
+                val lowerQuery = query.lowercase()
+                entries.filter { entry ->
+                    entry.normalizedTerm.contains(normalizedQuery) ||
+                        entry.term.lowercase().contains(lowerQuery) ||
+                        GlossaryUtils.normalizeKey(entry.aliases).contains(normalizedQuery) ||
+                        entry.aliases.lowercase().contains(lowerQuery) ||
+                        entry.description.lowercase().contains(lowerQuery)
+                }
+            }
+            call.respond(filtered.map { it.toDto() })
+        }
+        get("/glossary/{id}") {
+            val id = call.parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+            if (id == null) {
+                call.respond(HttpStatusCode.BadRequest, "Invalid or missing glossary ID")
+                return@get
+            }
+            val entry = dataSource.getGlossaryEntryById(id)
+            if (entry == null) {
+                call.respond(HttpStatusCode.NotFound, "Glossary entry not found")
+                return@get
+            }
+            call.respond(entry.toDto())
+        }
+        post("/glossary") {
+            val dto = try {
+                call.receive<UpsertGlossaryEntryDto>()
+            } catch (e: Exception) {
+                if (e is BadRequestException || e is ContentTransformationException || e is SerializationException) {
+                    call.respond(HttpStatusCode.BadRequest, "Invalid glossary entry payload")
+                    return@post
+                }
+                throw e
+            }
+            if (GlossaryUtils.displayTerm(dto.term).isEmpty() || dto.description.isBlank()) {
+                call.respond(HttpStatusCode.BadRequest, "Term and description must not be blank")
+                return@post
+            }
+            val saved = dataSource.saveGlossaryEntry(
+                term = dto.term,
+                description = dto.description,
+                aliases = dto.aliases,
+                existingId = null
+            )
+            call.respond(HttpStatusCode.Created, saved.toDto())
+        }
+        put("/glossary/{id}") {
+            val id = call.parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+            if (id == null) {
+                call.respond(HttpStatusCode.BadRequest, "Invalid or missing glossary ID")
+                return@put
+            }
+            val dto = try {
+                call.receive<UpsertGlossaryEntryDto>()
+            } catch (e: Exception) {
+                if (e is BadRequestException || e is ContentTransformationException || e is SerializationException) {
+                    call.respond(HttpStatusCode.BadRequest, "Invalid glossary entry payload")
+                    return@put
+                }
+                throw e
+            }
+            if (GlossaryUtils.displayTerm(dto.term).isEmpty() || dto.description.isBlank()) {
+                call.respond(HttpStatusCode.BadRequest, "Term and description must not be blank")
+                return@put
+            }
+            val existing = dataSource.getGlossaryEntryById(id)
+            if (existing == null) {
+                call.respond(HttpStatusCode.NotFound, "Glossary entry not found")
+                return@put
+            }
+            val saved = dataSource.saveGlossaryEntry(
+                term = dto.term,
+                description = dto.description,
+                aliases = dto.aliases,
+                existingId = id
+            )
+            call.respond(HttpStatusCode.OK, saved.toDto())
+        }
+        delete("/glossary/{id}") {
+            val id = call.parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+            if (id == null) {
+                call.respond(HttpStatusCode.BadRequest, "Invalid or missing glossary ID")
+                return@delete
+            }
+            val existing = dataSource.getGlossaryEntryById(id)
+            if (existing == null) {
+                call.respond(HttpStatusCode.NotFound, "Glossary entry not found")
+                return@delete
+            }
+            dataSource.deleteGlossaryEntry(id)
+            call.respond(HttpStatusCode.NoContent)
         }
     }
 }

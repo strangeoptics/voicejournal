@@ -53,3 +53,30 @@ data class CreateJournalEntryDto(
     val categoryIds: List<Int>,
     val zoneId: String? = null
 )
+
+@Serializable
+data class GlossaryEntryDto(
+    @Serializable(with = UuidSerializer::class)
+    val id: UUID,
+    val term: String,
+    val aliases: String = "",
+    val description: String,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+fun GlossaryEntry.toDto(): GlossaryEntryDto = GlossaryEntryDto(
+    id = id,
+    term = term,
+    aliases = aliases,
+    description = description,
+    createdAt = createdAt,
+    updatedAt = updatedAt
+)
+
+@Serializable
+data class UpsertGlossaryEntryDto(
+    val term: String,
+    val aliases: String = "",
+    val description: String
+)

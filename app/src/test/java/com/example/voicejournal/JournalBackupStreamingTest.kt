@@ -4,6 +4,8 @@ import androidx.paging.PagingSource
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.CategoryDao
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GlossaryDao
+import com.example.voicejournal.data.GlossaryEntry
 import com.example.voicejournal.data.JournalBackupManager
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalEntryCategoryCrossRef
@@ -197,15 +199,51 @@ class JournalBackupStreamingTest {
         override suspend fun getPositionOfDeletedEntry(entryId: UUID): Int = throw UnsupportedOperationException()
     }
 
+    private class FakeGlossaryDao : GlossaryDao {
+        val entriesById = LinkedHashMap<UUID, GlossaryEntry>()
+
+        override fun getAllGlossaryEntries(): Flow<List<GlossaryEntry>> = emptyFlow()
+
+        override suspend fun getAllGlossaryEntriesList(): List<GlossaryEntry> =
+            entriesById.values.sortedBy { it.normalizedTerm }
+
+        override suspend fun getGlossaryEntryById(id: UUID): GlossaryEntry? = entriesById[id]
+
+        override suspend fun getGlossaryEntryByNormalizedTerm(normalizedTerm: String): GlossaryEntry? =
+            entriesById.values.firstOrNull { it.normalizedTerm == normalizedTerm }
+
+        override suspend fun upsert(entry: GlossaryEntry) {
+            entriesById[entry.id] = entry
+        }
+
+        override suspend fun upsertAll(entries: List<GlossaryEntry>) {
+            entries.forEach { entriesById[it.id] = it }
+        }
+
+        override suspend fun update(entry: GlossaryEntry) {
+            entriesById[entry.id] = entry
+        }
+
+        override suspend fun deleteById(id: UUID) {
+            entriesById.remove(id)
+        }
+
+        override suspend fun delete(entry: GlossaryEntry) {
+            entriesById.remove(entry.id)
+        }
+    }
+
     private fun createManager(
         entryDao: FakeJournalEntryDao,
-        categoryDao: FakeCategoryDao
+        categoryDao: FakeCategoryDao,
+        glossaryDao: GlossaryDao? = null
     ): JournalBackupManager {
         return JournalBackupManager(
             entryDao = entryDao,
             categoryDao = categoryDao,
             context = null,
-            runInTransaction = { block -> block() }
+            runInTransaction = { block -> block() },
+            glossaryDao = glossaryDao
         )
     }
 
@@ -393,5 +431,65 @@ class JournalBackupStreamingTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun v3ExportAndImportStream_persistsAndMergesGlossaryEntries() = runBlocking {
+        val sourceCatDao = FakeCategoryDao(
+            listOf(Category(id = 1, category = "journal", aliases = ""))
+        )
+        val sourceEntryDao = FakeJournalEntryDao(sourceCatDao)
+        val sourceGlossaryDao = FakeGlossaryDao()
+
+        val entryId = UUID.fromString("22222222-2222-2222-2222-222222222222")
+        sourceEntryDao.entriesById[entryId] = JournalEntry(
+            id = entryId,
+            content = "Untersuchung wegen ?Morbus_Crohn",
+            start_datetime = 1_720_000_000_000L
+        )
+        sourceEntryDao.crossRefs.add(JournalEntryCategoryCrossRef(entryId, 1))
+
+        val glossaryId = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc")
+        sourceGlossaryDao.entriesById[glossaryId] = GlossaryEntry(
+            id = glossaryId,
+            term = "Morbus Crohn",
+            normalizedTerm = "morbus crohn",
+            aliases = "Crohn",
+            description = "Chronisch-entzündliche Darmerkrankung.",
+            createdAt = 1_720_000_000_000L,
+            updatedAt = 1_720_000_010_000L
+        )
+
+        val exportManager = createManager(sourceEntryDao, sourceCatDao, sourceGlossaryDao)
+        val exportedBytes = ByteArrayOutputStream().also { out ->
+            exportManager.exportToStream(out)
+        }.toByteArray()
+        val exportedJson = String(exportedBytes, Charsets.UTF_8)
+        assertTrue(exportedJson.contains("\"glossary\""))
+        assertTrue(exportedJson.contains("Morbus Crohn"))
+
+        // Target DB already contains "Morbus Crohn" under another UUID with alias "MC" and older updatedAt
+        val targetCatDao = FakeCategoryDao()
+        val targetEntryDao = FakeJournalEntryDao(targetCatDao)
+        val targetGlossaryDao = FakeGlossaryDao()
+        val existingTargetId = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd")
+        targetGlossaryDao.entriesById[existingTargetId] = GlossaryEntry(
+            id = existingTargetId,
+            term = "Morbus Crohn",
+            normalizedTerm = "morbus crohn",
+            aliases = "MC",
+            description = "Alte Beschreibung",
+            createdAt = 1_710_000_000_000L,
+            updatedAt = 1_710_000_000_000L
+        )
+
+        val importManager = createManager(targetEntryDao, targetCatDao, targetGlossaryDao)
+        importManager.importFromStream(ByteArrayInputStream(exportedBytes))
+
+        assertEquals(1, targetEntryDao.entriesById.size)
+        assertEquals(1, targetGlossaryDao.entriesById.size)
+        val merged = targetGlossaryDao.entriesById[existingTargetId]!!
+        assertEquals("MC, Crohn", merged.aliases)
+        assertEquals("Chronisch-entzündliche Darmerkrankung.", merged.description)
     }
 }

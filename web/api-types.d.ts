@@ -98,6 +98,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/glossary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all glossary entries */
+        get: operations["getGlossaryEntries"];
+        put?: never;
+        /** Create or upsert a glossary entry */
+        post: operations["createGlossaryEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/glossary/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch a single glossary entry by UUID */
+        get: operations["getGlossaryEntryById"];
+        /** Update an existing glossary entry */
+        put: operations["updateGlossaryEntry"];
+        post?: never;
+        /** Permanently delete a glossary entry */
+        delete: operations["deleteGlossaryEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -146,8 +183,42 @@ export interface components {
             /** @default false */
             checked: boolean;
             categoryIds: number[];
-            /** @description Optional IANA timezone ID (e.g. "Europe/Berlin"); null falls back to device/local timezone */
+            /** @description Optional IANA timezone ID (e.g. "Europe/Berlin") */
             zoneId?: string | null;
+        };
+        GlossaryEntryDto: {
+            /** Format: uuid */
+            id: string;
+            /** @description Display term (e.g. "Kardiologe" or "Morbus Crohn") */
+            term: string;
+            /**
+             * @description Comma-separated inflected forms or synonyms (e.g. "Kardiologen, Kardiologin")
+             * @default
+             */
+            aliases: string;
+            /** @description Explanation text (may contain ?Term cross-references) */
+            description: string;
+            /**
+             * Format: int64
+             * @description Creation timestamp in UTC epoch milliseconds
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description Last update timestamp in UTC epoch milliseconds
+             */
+            updatedAt: number;
+        };
+        UpsertGlossaryEntryDto: {
+            /** @description Display term */
+            term: string;
+            /**
+             * @description Comma-separated aliases
+             * @default
+             */
+            aliases: string;
+            /** @description Explanation text; null falls back to device/local timezone */
+            description: string;
         };
         CreateJournalEntryDto: {
             content: string;
@@ -173,6 +244,8 @@ export interface components {
     parameters: {
         /** @description Journal entry UUID */
         EntryIdParam: string;
+        /** @description Glossary entry UUID */
+        GlossaryIdParam: string;
         /** @description 1-based page number (clamped to >= 1) */
         PageParam: number;
         /** @description Number of entries per page (clamped by server to 1..500) */
@@ -489,6 +562,187 @@ export interface operations {
             };
             /** @description Could not retrieve the restored entry */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    getGlossaryEntries: {
+        parameters: {
+            query?: {
+                /** @description Optional case-insensitive substring search filter matched against entry content (blank values are ignored) */
+                q?: components["parameters"]["SearchQueryParam"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List of glossary entries ordered alphabetically by normalized term */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlossaryEntryDto"][];
+                };
+            };
+        };
+    };
+    createGlossaryEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertGlossaryEntryDto"];
+            };
+        };
+        responses: {
+            /** @description Glossary entry created or updated */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlossaryEntryDto"];
+                };
+            };
+            /** @description Invalid payload or blank term/description */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    getGlossaryEntryById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Glossary entry UUID */
+                id: components["parameters"]["GlossaryIdParam"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching glossary entry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlossaryEntryDto"];
+                };
+            };
+            /** @description Invalid or missing glossary ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Glossary entry not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    updateGlossaryEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Glossary entry UUID */
+                id: components["parameters"]["GlossaryIdParam"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertGlossaryEntryDto"];
+            };
+        };
+        responses: {
+            /** @description Glossary entry updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlossaryEntryDto"];
+                };
+            };
+            /** @description Invalid glossary ID, invalid payload, or blank term/description */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Glossary entry not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    deleteGlossaryEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Glossary entry UUID */
+                id: components["parameters"]["GlossaryIdParam"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Glossary entry deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid or missing glossary ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Glossary entry not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

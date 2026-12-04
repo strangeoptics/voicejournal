@@ -31,7 +31,10 @@ import androidx.compose.ui.unit.dp
 import com.example.voicejournal.MainViewModel
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GlossaryIndex
 import com.example.voicejournal.data.resolvedZoneId
+import com.example.voicejournal.util.EntryMarkupFormatter
+import com.example.voicejournal.util.GlossaryReferenceMatch
 import com.example.voicejournal.util.TimeZoneUtils
 import java.util.UUID
 
@@ -56,6 +59,8 @@ fun JournalEntryItem(
     showCheckbox: Boolean = true,
     expandOnClick: Boolean = true,
     truncationLength: Int,
+    glossaryIndex: GlossaryIndex = GlossaryIndex.EMPTY,
+    onGlossaryTermClick: ((GlossaryReferenceMatch, String) -> Unit)? = null,
     onEntrySelected: (EntryWithCategories) -> Unit,
     onLongClickEntry: ((EntryWithCategories) -> Unit)? = null,
     onTimeLongClick: ((EntryWithCategories) -> Unit)? = null,
@@ -68,17 +73,30 @@ fun JournalEntryItem(
     var isExpanded by remember { mutableStateOf(false) }
 
     val content = entryWithCategories.entry.content
+    val visibleLength = remember(content) { EntryMarkupFormatter.visibleTextLength(content) }
     val isCheckable = showCheckbox && entryWithCategories.categories.any { it.checkable }
     val isLineDeleteCategory = entryWithCategories.categories.any { it.deleteLineOnDoubleTap }
     val isLineDeleteInteractive = isLineDeleteCategory &&
         onDeleteLineAt != null &&
         !isSelectionMode &&
         entryWithCategories.entry.deletedAt == null
-    val canTruncate = !isLineDeleteCategory && truncationLength > 0 && content.length > truncationLength
+    val canTruncate = !isLineDeleteCategory && truncationLength > 0 && visibleLength > truncationLength
     val shouldShowDate = entryWithCategories.categories.isEmpty() || entryWithCategories.categories.any { it.showDate }
 
     val lines = remember(content, isLineDeleteInteractive) {
         if (isLineDeleteInteractive) MainViewModel.splitContentIntoLines(content) else emptyList()
+    }
+
+    val glossaryClickHandler: ((GlossaryReferenceMatch) -> Unit)? = remember(
+        onGlossaryTermClick,
+        isSelectionMode,
+        content
+    ) {
+        if (onGlossaryTermClick != null && !isSelectionMode) {
+            { match -> onGlossaryTermClick(match, content) }
+        } else {
+            null
+        }
     }
 
     val handleCardClick: () -> Unit = {
@@ -131,17 +149,19 @@ fun JournalEntryItem(
                 stopMillis = entryWithCategories.entry.stop_datetime,
                 entryZone = entryWithCategories.entry.resolvedZoneId()
             )
-            val textToShow = if (
-                shouldTruncateEntryContent(
-                    categories = entryWithCategories.categories,
-                    isExpanded = isExpanded,
-                    truncationLength = truncationLength,
-                    contentLength = content.length
-                )
-            ) {
-                "${content.take(truncationLength)}..."
-            } else {
-                content
+            val textToShow = remember(content, isExpanded, truncationLength, entryWithCategories.categories, visibleLength) {
+                if (
+                    shouldTruncateEntryContent(
+                        categories = entryWithCategories.categories,
+                        isExpanded = isExpanded,
+                        truncationLength = truncationLength,
+                        contentLength = visibleLength
+                    )
+                ) {
+                    EntryMarkupFormatter.truncatePreservingMarkup(content, truncationLength)
+                } else {
+                    content
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -161,6 +181,7 @@ fun JournalEntryItem(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         val headingStyles = rememberEntryHeadingStyles()
+                        val glossaryStyles = rememberEntryGlossaryStyles()
                         if (isLineDeleteInteractive && lines.size > 1) {
                             Column(
                                 modifier = Modifier
@@ -171,6 +192,9 @@ fun JournalEntryItem(
                                     EntryFormattedLineText(
                                         lineText = lineText,
                                         headingStyles = headingStyles,
+                                        glossaryIndex = glossaryIndex,
+                                        glossaryStyles = glossaryStyles,
+                                        onGlossaryTermClick = glossaryClickHandler,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(4.dp))
@@ -187,6 +211,9 @@ fun JournalEntryItem(
                             EntryFormattedText(
                                 content = textToShow,
                                 headingStyles = headingStyles,
+                                glossaryIndex = glossaryIndex,
+                                glossaryStyles = glossaryStyles,
+                                onGlossaryTermClick = glossaryClickHandler,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(top = 4.dp, end = 8.dp)

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,7 +78,8 @@ class JournalRepository internal constructor(
     private val categoryDao: CategoryDao,
     private val gpsTrackPointDao: GpsTrackPointDao,
     private val backupManager: JournalBackupManager,
-    private val runInTransaction: suspend (suspend () -> Unit) -> Unit
+    private val runInTransaction: suspend (suspend () -> Unit) -> Unit,
+    private val glossaryDao: GlossaryDao? = null
 ) {
 
     constructor(
@@ -85,13 +87,15 @@ class JournalRepository internal constructor(
         entryDao: JournalEntryDao,
         categoryDao: CategoryDao,
         gpsTrackPointDao: GpsTrackPointDao,
+        glossaryDao: GlossaryDao,
         backupManager: JournalBackupManager
     ) : this(
         entryDao = entryDao,
         categoryDao = categoryDao,
         gpsTrackPointDao = gpsTrackPointDao,
         backupManager = backupManager,
-        runInTransaction = { block -> database.withTransaction { block() } }
+        runInTransaction = { block -> database.withTransaction { block() } },
+        glossaryDao = glossaryDao
     )
 
     private val virtualDeletedCategory = Category(
@@ -111,6 +115,13 @@ class JournalRepository internal constructor(
 
     val realCategories: Flow<List<Category>> = categoryDao.getAllCategories().map { categories ->
         categories.filterNot { JournalConstants.isVirtualDeletedCategory(it) }
+    }
+
+    val allGlossaryEntries: Flow<List<GlossaryEntry>> =
+        glossaryDao?.getAllGlossaryEntries() ?: flowOf(emptyList())
+
+    val glossaryIndex: Flow<GlossaryIndex> = allGlossaryEntries.map { entries ->
+        GlossaryIndex.fromEntries(entries)
     }
 
     private val defaultCategoriesMutex = Mutex()
@@ -229,8 +240,11 @@ class JournalRepository internal constructor(
 
     suspend fun importJournal(uri: Uri) = backupManager.importJournal(uri)
 
-    suspend fun importEntriesToCategory(entries: List<JournalEntry>, targetCategory: Category) =
-        backupManager.importEntriesToCategory(entries, targetCategory)
+    suspend fun importEntriesToCategory(
+        entries: List<JournalEntry>,
+        targetCategory: Category,
+        glossaryEntries: List<GlossaryEntry> = emptyList()
+    ) = backupManager.importEntriesToCategory(entries, targetCategory, glossaryEntries)
 
     suspend fun exportJournal(uri: Uri) = backupManager.exportJournal(uri)
 
@@ -399,5 +413,131 @@ class JournalRepository internal constructor(
             }
             categoryDao.updateCategories(normalized)
         }
+    }
+
+    // ---- Glossary ----
+
+    suspend fun getAllGlossaryEntriesList(): List<GlossaryEntry> {
+        return glossaryDao?.getAllGlossaryEntriesList() ?: emptyList()
+    }
+
+    suspend fun getGlossaryEntryById(id: UUID): GlossaryEntry? {
+        return glossaryDao?.getGlossaryEntryById(id)
+    }
+
+    suspend fun resolveGlossaryEntry(key: String): GlossaryEntry? {
+        val normalized = GlossaryUtils.normalizeKey(key)
+        if (normalized.isEmpty()) return null
+        val dao = glossaryDao ?: return null
+        dao.getGlossaryEntryByNormalizedTerm(normalized)?.let { return it }
+        return GlossaryIndex.fromEntries(dao.getAllGlossaryEntriesList()).resolve(normalized)
+    }
+
+    /**
+     * Creates or updates a glossary entry.
+     * - If [existingId] is provided, updates that entry (throws [IllegalArgumentException] if another
+     *   entry already owns the same normalized term).
+     * - If [existingId] is null and an entry with the same normalized term already exists, updates
+     *   its description and merges aliases.
+     */
+    suspend fun saveGlossaryEntry(
+        term: String,
+        description: String,
+        aliases: String = "",
+        existingId: UUID? = null
+    ): GlossaryEntry {
+        val dao = requireNotNull(glossaryDao) { "GlossaryDao is not configured" }
+        val cleanTerm = GlossaryUtils.displayTerm(term)
+        val normalizedTerm = GlossaryUtils.normalizeKey(cleanTerm)
+        require(normalizedTerm.isNotEmpty()) { "Begriff darf nicht leer sein." }
+        val cleanDescription = description.trim()
+        require(cleanDescription.isNotEmpty()) { "Erklärung darf nicht leer sein." }
+        val now = System.currentTimeMillis()
+
+        lateinit var saved: GlossaryEntry
+        runInTransaction {
+            val existingByTerm = dao.getGlossaryEntryByNormalizedTerm(normalizedTerm)
+            if (existingId != null) {
+                if (existingByTerm != null && existingByTerm.id != existingId) {
+                    throw IllegalArgumentException("Ein Glossar-Eintrag für „$cleanTerm“ existiert bereits.")
+                }
+                val current = dao.getGlossaryEntryById(existingId)
+                val cleanAliases = GlossaryUtils.formatAliases(
+                    GlossaryUtils.parseAliases(aliases, normalizedTerm),
+                    normalizedTerm
+                )
+                saved = GlossaryEntry(
+                    id = existingId,
+                    term = cleanTerm,
+                    normalizedTerm = normalizedTerm,
+                    aliases = cleanAliases,
+                    description = cleanDescription,
+                    createdAt = current?.createdAt ?: now,
+                    updatedAt = now
+                )
+                dao.upsert(saved)
+            } else if (existingByTerm != null) {
+                val mergedAliases = GlossaryUtils.mergeAliases(
+                    existingByTerm.aliases,
+                    aliases,
+                    normalizedTerm
+                )
+                saved = existingByTerm.copy(
+                    term = cleanTerm,
+                    aliases = mergedAliases,
+                    description = cleanDescription,
+                    updatedAt = now
+                )
+                dao.upsert(saved)
+            } else {
+                val cleanAliases = GlossaryUtils.formatAliases(
+                    GlossaryUtils.parseAliases(aliases, normalizedTerm),
+                    normalizedTerm
+                )
+                saved = GlossaryEntry(
+                    id = UUID.randomUUID(),
+                    term = cleanTerm,
+                    normalizedTerm = normalizedTerm,
+                    aliases = cleanAliases,
+                    description = cleanDescription,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                dao.upsert(saved)
+            }
+        }
+        return saved
+    }
+
+    suspend fun addAliasToGlossaryEntry(entryId: UUID, alias: String): GlossaryEntry? {
+        val dao = glossaryDao ?: return null
+        val displayAlias = GlossaryUtils.displayTerm(alias)
+        val normAlias = GlossaryUtils.normalizeKey(displayAlias)
+        if (normAlias.isEmpty()) return dao.getGlossaryEntryById(entryId)
+
+        var updated: GlossaryEntry? = null
+        runInTransaction {
+            val current = dao.getGlossaryEntryById(entryId) ?: return@runInTransaction
+            if (normAlias == current.normalizedTerm) {
+                updated = current
+                return@runInTransaction
+            }
+            val merged = GlossaryUtils.mergeAliases(
+                existingAliases = current.aliases,
+                additionalAliases = displayAlias,
+                excludeNormalizedTerm = current.normalizedTerm
+            )
+            val next = current.copy(
+                aliases = merged,
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.upsert(next)
+            updated = next
+        }
+        return updated
+    }
+
+    suspend fun deleteGlossaryEntry(id: UUID) {
+        glossaryDao?.deleteById(id)
     }
 }

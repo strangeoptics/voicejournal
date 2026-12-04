@@ -2,6 +2,7 @@ package com.example.voicejournal.ui.screens.search
 
 import android.app.Activity
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -33,10 +37,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.voicejournal.EditEntryActivity
 import com.example.voicejournal.MainActivity
 import com.example.voicejournal.R
+import com.example.voicejournal.SettingsActivity
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GlossaryIndex
 import com.example.voicejournal.data.localDate
+import com.example.voicejournal.ui.components.GlossaryLookupBottomSheet
+import com.example.voicejournal.ui.components.GlossaryLookupRequest
 import com.example.voicejournal.ui.components.JournalEntryItem
 import com.example.voicejournal.util.DateFormatters
+import com.example.voicejournal.util.GlossaryReferenceMatch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,7 +55,10 @@ fun SearchScreen(
 ) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val glossaryIndex by viewModel.glossaryIndex.collectAsStateWithLifecycle()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+    var activeGlossaryLookup by remember { mutableStateOf<GlossaryLookupRequest?>(null) }
 
     Scaffold(
         topBar = {
@@ -87,13 +99,61 @@ fun SearchScreen(
                 })
             )
 
-            SearchResultsList(entries = searchResults)
+            SearchResultsList(
+                entries = searchResults,
+                glossaryIndex = glossaryIndex,
+                onGlossaryTermClick = { match, entryContent ->
+                    activeGlossaryLookup = GlossaryLookupRequest(
+                        displayTerm = match.displayText,
+                        normalizedKey = match.normalizedKey,
+                        surroundingContext = entryContent
+                    )
+                }
+            )
         }
+    }
+
+    val lookupRequest = activeGlossaryLookup
+    if (lookupRequest != null) {
+        GlossaryLookupBottomSheet(
+            request = lookupRequest,
+            glossaryIndex = glossaryIndex,
+            onSaveEntry = { term, description, aliases, existingId ->
+                viewModel.saveGlossaryEntry(term, description, aliases, existingId).also {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.glossary_saved_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onLinkAsAlias = { targetId, alias ->
+                viewModel.addAliasToGlossaryEntry(targetId, alias)?.also { updated ->
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.glossary_alias_linked_toast, alias, updated.term),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onDeleteEntry = viewModel::deleteGlossaryEntry,
+            onSuggestWithGemini = viewModel::generateGlossaryDescription,
+            onSearchEntries = { term -> viewModel.submitQuery(term) },
+            onOpenSettings = {
+                context.startActivity(Intent(context, SettingsActivity::class.java))
+            },
+            onNavigateToTerm = { next -> activeGlossaryLookup = next },
+            onDismiss = { activeGlossaryLookup = null }
+        )
     }
 }
 
 @Composable
-fun SearchResultsList(entries: List<EntryWithCategories>) {
+fun SearchResultsList(
+    entries: List<EntryWithCategories>,
+    glossaryIndex: GlossaryIndex = GlossaryIndex.EMPTY,
+    onGlossaryTermClick: ((GlossaryReferenceMatch, String) -> Unit)? = null
+) {
     val groupedEntries = entries.groupBy {
         it.entry.localDate()
     }
@@ -116,6 +176,8 @@ fun SearchResultsList(entries: List<EntryWithCategories>) {
                     showCheckbox = false,
                     expandOnClick = false,
                     truncationLength = 200,
+                    glossaryIndex = glossaryIndex,
+                    onGlossaryTermClick = onGlossaryTermClick,
                     onEntrySelected = {
                         val intent = EditEntryActivity.newIntent(context, it.entry.id)
                         context.startActivity(intent)

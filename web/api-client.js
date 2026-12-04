@@ -7,6 +7,8 @@
  * @typedef {import('./api-types.d.ts').components['schemas']['CategoryDto']} CategoryDto
  * @typedef {import('./api-types.d.ts').components['schemas']['JournalEntryDto']} JournalEntryDto
  * @typedef {import('./api-types.d.ts').components['schemas']['CreateJournalEntryDto']} CreateJournalEntryDto
+ * @typedef {import('./api-types.d.ts').components['schemas']['GlossaryEntryDto']} GlossaryEntryDto
+ * @typedef {import('./api-types.d.ts').components['schemas']['UpsertGlossaryEntryDto']} UpsertGlossaryEntryDto
  */
 
 /** Matches `WebServer.DEFAULT_PAGE_SIZE` and `PageSizeParam.default` in `api/openapi.yaml`. */
@@ -252,5 +254,82 @@ class VoiceJournalApiClient {
             throw await createHttpError(response);
         }
         return /** @type {Promise<JournalEntryDto>} */ (response.json());
+    }
+
+    /**
+     * GET /glossary?q={query}
+     * @param {string} [query='']
+     * @param {AbortSignal} [signal]
+     * @returns {Promise<GlossaryEntryDto[]>}
+     */
+    async getGlossary(query = '', signal) {
+        const trimmed = typeof query === 'string' ? query.trim() : '';
+        const url = trimmed
+            ? `${this.baseUrl}/glossary?${new URLSearchParams({ q: trimmed }).toString()}`
+            : `${this.baseUrl}/glossary`;
+        const response = await fetch(url, { signal });
+        if (!response.ok) {
+            throw await createHttpError(response);
+        }
+        return /** @type {Promise<GlossaryEntryDto[]>} */ (response.json());
+    }
+
+    /**
+     * POST /glossary
+     * @param {UpsertGlossaryEntryDto} payload
+     * @returns {Promise<GlossaryEntryDto>}
+     */
+    async createGlossaryEntry(payload) {
+        const response = await fetch(`${this.baseUrl}/glossary`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload)
+        });
+        if (!response.ok) {
+            throw await createHttpError(response);
+        }
+        return /** @type {Promise<GlossaryEntryDto>} */ (response.json());
+    }
+
+    /**
+     * PUT /glossary/{id}
+     * @param {string} id Glossary entry UUID
+     * @param {UpsertGlossaryEntryDto} payload
+     * @returns {Promise<GlossaryEntryDto>}
+     */
+    async updateGlossaryEntry(id, payload) {
+        const response = await fetch(
+            `${this.baseUrl}/glossary/${encodeURIComponent(id)}`,
+            {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payload)
+            }
+        );
+        if (!response.ok) {
+            throw await createHttpError(response);
+        }
+        return /** @type {Promise<GlossaryEntryDto>} */ (response.json());
+    }
+
+    /**
+     * DELETE /glossary/{id}
+     * @param {string} id Glossary entry UUID
+     * @returns {Promise<void>}
+     */
+    async deleteGlossaryEntry(id) {
+        const response = await fetch(
+            `${this.baseUrl}/glossary/${encodeURIComponent(id)}`,
+            {
+                method: 'DELETE'
+            }
+        );
+        if (!response.ok) {
+            throw await createHttpError(response);
+        }
     }
 }

@@ -10,8 +10,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import java.util.UUID
 
 @Database(
-    entities = [JournalEntry::class, Category::class, GpsTrackPoint::class, JournalEntryCategoryCrossRef::class],
-    version = 19,
+    entities = [
+        JournalEntry::class,
+        Category::class,
+        GpsTrackPoint::class,
+        JournalEntryCategoryCrossRef::class,
+        GlossaryEntry::class
+    ],
+    version = 20,
     exportSchema = true
 )
 @TypeConverters(UuidConverter::class)
@@ -19,6 +25,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun journalEntryDao(): JournalEntryDao
     abstract fun gpsTrackPointDao(): GpsTrackPointDao
     abstract fun categoryDao(): CategoryDao
+    abstract fun glossaryDao(): GlossaryDao
 
     companion object {
         @Volatile
@@ -275,6 +282,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `glossary_entries` (`id` TEXT NOT NULL, `term` TEXT NOT NULL, `normalizedTerm` TEXT NOT NULL, `aliases` TEXT NOT NULL, `description` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_glossary_entries_normalizedTerm` ON `glossary_entries` (`normalizedTerm`)"
+                )
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -293,7 +311,8 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_15_16,
             MIGRATION_16_17,
             MIGRATION_17_18,
-            MIGRATION_18_19
+            MIGRATION_18_19,
+            MIGRATION_19_20
         )
 
         fun getDatabase(context: Context): AppDatabase {

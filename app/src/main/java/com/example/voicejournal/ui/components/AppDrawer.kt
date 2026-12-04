@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.DateRange
@@ -29,6 +30,7 @@ fun AppDrawer(
     isDeveloperModeEnabled: Boolean,
     onSettingsClicked: () -> Unit,
     onManageCategoriesClicked: () -> Unit,
+    onGlossaryClicked: () -> Unit,
     onCalendarClicked: () -> Unit,
     onSearchClicked: () -> Unit,
     onImportJournalClicked: () -> Unit,
@@ -44,6 +46,13 @@ fun AppDrawer(
                 label = { Text(stringResource(R.string.drawer_search)) },
                 selected = false,
                 onClick = onSearchClicked,
+                modifier = Modifier.padding(12.dp)
+            )
+            NavigationDrawerItem(
+                icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = stringResource(R.string.drawer_glossary)) },
+                label = { Text(stringResource(R.string.drawer_glossary)) },
+                selected = false,
+                onClick = onGlossaryClicked,
                 modifier = Modifier.padding(12.dp)
             )
             NavigationDrawerItem(

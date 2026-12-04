@@ -38,5 +38,14 @@ data class JournalEntryExport(
 data class JournalExportV3(
     val version: Int = 3,
     val entries: List<JournalEntryExport>,
-    val categories: List<Category>
+    val categories: List<Category>,
+    val glossary: List<GlossaryEntry> = emptyList()
+)
+
+// For .vj shared entry exports (backwards-compatible with legacy List<JournalEntry> arrays)
+@Serializable
+data class SharedEntriesExport(
+    val version: Int = 1,
+    val entries: List<JournalEntry>,
+    val glossary: List<GlossaryEntry> = emptyList()
 )

@@ -8,6 +8,7 @@
     z-index: 10;
 }
 
+.glossary-toggle,
 .search-toggle,
 .settings-toggle {
     background: none;
@@ -22,15 +23,18 @@
     position: relative;
 }
 
+.glossary-toggle,
 .search-toggle {
     transition: color 0.2s ease, transform 0.2s ease;
 }
 
+.glossary-toggle:hover,
 .search-toggle:hover,
 .search-toggle[aria-expanded="true"] {
     color: #333;
 }
 
+.glossary-toggle:hover,
 .search-toggle:hover {
     transform: scale(1.08);
 }

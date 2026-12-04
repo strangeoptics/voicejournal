@@ -525,15 +525,15 @@
   <div class="filter-bar" id="filterBar">
     <button class="chip active" data-filter="all">Alle Bereiche</button>
     <button class="chip" data-filter="home">Hauptansicht &amp; TopBar</button>
-    <button class="chip" data-filter="entry-card">Eintrags-Karte &amp; Liste</button>
-    <button class="chip" data-filter="fab">FAB-Menü &amp; Aufnahme</button>
+    <button class="chip" data-filter="entry-card">Eintrags-Karte, Liste &amp; Markdown</button>
+    <button class="chip" data-filter="fab">FAB, Schnellaufnahme &amp; Kachel</button>
     <button class="chip" data-filter="drawer">Navigationsmenü (Drawer)</button>
     <button class="chip" data-filter="calendar">Kalender (Tag / 3-Tage / Woche / Monat)</button>
     <button class="chip" data-filter="calendar-overlay">Tagesvorschau-Overlay</button>
     <button class="chip" data-filter="edit-entry">Eintrag-Editor</button>
     <button class="chip" data-filter="categories">Kategorien &amp; Farbwahl</button>
     <button class="chip" data-filter="search-import">Suche &amp; Import</button>
-    <button class="chip" data-filter="settings">Einstellungen</button>
+    <button class="chip" data-filter="settings">Einstellungen &amp; ML Kit GenAI</button>
     <button class="chip" data-filter="dialogs-domain">Dialoge &amp; Fachbegriffe</button>
   </div>
 
@@ -771,11 +771,11 @@
     </div>
   </section>
 
-  <!-- 2. EINTRAGS-KARTE & LISTE -->
+  <!-- 2. EINTRAGS-KARTE, LISTE & MARKDOWN -->
   <section class="glossary-section" data-category="entry-card">
     <div class="section-header">
-      <h2>2. Eintrags-Liste, Tages-Header &amp; Eintrags-Karte</h2>
-      <span class="section-meta">HomeScreen.kt · JournalEntryItem.kt · FastScroller.kt</span>
+      <h2>2. Eintrags-Liste, Tages-Header, Eintrags-Karte &amp; Markdown</h2>
+      <span class="section-meta">HomeScreen.kt · JournalEntryItem.kt · EntryFormattedContent.kt · EntryMarkupFormatter.kt · FastScroller.kt</span>
     </div>
     <div class="table-wrap">
       <table>
@@ -814,9 +814,33 @@
           </tr>
           <tr>
             <td><span class="term-badge">Eintrags-Textvorschau</span></td>
-            <td>Inhaltstext (ggf. mit „…“ gekürzt)</td>
-            <td><code>textToShow</code> / <code>truncationLength</code></td>
-            <td>Zeigt den Eintragstext gekürzt auf die in den Einstellungen festgelegte <strong>Vorschau-Textlänge</strong>; klappt bei Tap auf die Karte vollständig auf (<code>isExpanded</code>).</td>
+            <td>Formatierter Inhaltstext (ggf. mit „…“ gekürzt)</td>
+            <td><code>textToShow</code> / <code>EntryFormattedText</code> / <code>EntryFormattedLineText</code></td>
+            <td>Zeigt den Eintragstext gekürzt auf die <strong>Vorschau-Textlänge</strong> (ungekürzt im Einkaufslisten-Modus <code>deleteLineOnDoubleTap</code>) und rendert die unterstützte <strong>Eintrags-Markdown</strong>-Teilmenge; klappt bei Tap auf die Karte vollständig auf (<code>isExpanded</code>).</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Eintrags-Markdown (Teilimplementierung)</span></td>
+            <td>Überschriften (<code># </code>, <code>## </code>) &amp; Aufzählungen (<code>- </code>, <code>+ </code>, <code>* </code>)</td>
+            <td><code>EntryMarkupFormatter</code> · <code>EntryFormattedText</code><span class="file-path">util/EntryMarkupFormatter.kt · ui/components/EntryFormattedContent.kt</span></td>
+            <td>Bewusst schlanke, zeilenbasierte Markdown-Teilmenge ohne Inline-Formatierung. <strong>Unterstützt:</strong> H1, H2 und eingerückte Bullet-Listen (auch im Web-Client via <code>parseEntryMarkupLine</code> / <code>renderEntryContent</code> in <code>web/script.js</code>). <strong>Bewusst Normaltext (<code>BODY</code>):</strong> <code>### …</code>, <code>#hashtag</code>, <code>+49</code>, <code>-5</code>, <code>*kursiv*</code>, <code>**fett**</code>, <code>---</code> sowie leere Marker.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Eintrags-Überschriften (H1 / H2)</span></td>
+            <td>Fette Haupt- (<code># Text</code>) &amp; halbfette Unterüberschrift (<code>## Text</code>)</td>
+            <td><code>EntryContentBlock.Heading</code> · <code>EntryHeadingStyles</code> / <code>rememberEntryHeadingStyles()</code></td>
+            <td>Zeilen mit <code># </code> (<code>EntryLineType.H1</code>, <code>titleLarge</code> Bold) bzw. <code>## </code> (<code>EntryLineType.H2</code>, 18&nbsp;sp SemiBold) werden ohne Marker als semantische Überschriften (<code>semantics { heading() }</code>) dargestellt.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Eintrags-Aufzählungsliste (Bullets)</span></td>
+            <td>Hängend eingerückte Listenpunkte (<code>•</code>, <code>◦</code>, <code>▪</code>)</td>
+            <td><code>EntryContentBlock.BulletList</code> · <code>BulletListItemRow</code> · <code>EntryFormattedLineText</code></td>
+            <td>Zeilen mit <code>- </code>, <code>+ </code> oder <code>* </code> werden mit bis zu 3 Einrückungsebenen (<code>indentLevel</code> <code>0..2</code> per Leerzeichen/Tab → <code>•</code> / <code>◦</code> / <code>▪</code>) gerendert. Im Einkaufslisten-Modus (<code>deleteLineOnDoubleTap</code>) rendert <code>EntryFormattedLineText</code> jede Zeile einzeln für das Doppeltipp-Zeilenlöschen.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Kompakt-Markup &amp; Titel-Bereinigung</span></td>
+            <td>Formatierte Vorschauen &amp; bereinigte Kalendertitel</td>
+            <td><code>EntryMarkupFormatter.formatAnnotated()</code> · <code>extractPlainTitle()</code></td>
+            <td><code>formatAnnotated()</code> erzeugt einen einzelnen <code>AnnotatedString</code> (für <code>maxLines</code>/Ellipsis im <strong>Tagesvorschau-Overlay</strong> &amp; <strong>.vj-Import</strong>); <code>extractPlainTitle()</code> entfernt führende <code># </code>/<code>## </code>/Bullet-Marker für einzeilige Titel in <strong>Termin-Kachel</strong> und <strong>Monats-Termin-Chip</strong> (<code>CalendarViewModel</code>).</td>
           </tr>
           <tr>
             <td><span class="term-badge">Uhrzeit-Label</span></td>
@@ -853,11 +877,11 @@
     </div>
   </section>
 
-  <!-- 3. FAB-MENÜ & SPRACHAUFNAHME -->
+  <!-- 3. FAB-MENÜ, SPRACHAUFNAHME & SCHNELLAUFNAHME -->
   <section class="glossary-section" data-category="fab">
     <div class="section-header">
-      <h2>3. FAB-Menü, Sprachaufnahme &amp; Schnellaufnahme-Benachrichtigung</h2>
-      <span class="section-meta">MainFabMenu.kt · SpeechRecognitionManager.kt · NotificationHelper.kt</span>
+      <h2>3. FAB-Menü, Sprachaufnahme, Schnellaufnahme &amp; Quick Settings Tile</h2>
+      <span class="section-meta">MainFabMenu.kt · QuickRecordTileService.kt · QuickRecordActivity.kt · QuickRecordViewModel.kt · SpeechRecognitionManager.kt · MlKitGenAiSpeechClient.kt · NotificationHelper.kt</span>
     </div>
     <div class="table-wrap">
       <table>
@@ -897,14 +921,44 @@
           <tr>
             <td><span class="term-badge">Kategorie-Triggerwort</span></td>
             <td>Erstes gesprochenes Wort bei Neuaufnahme</td>
-            <td>Smart Categorization in <code>MainViewModel</code></td>
-            <td>Entspricht das erste diktierte Wort einem Kategorienamen oder einem seiner Komma-Aliase, wird der Eintrag dieser Kategorie zugewiesen und das Triggerwort automatisch vom Text entfernt.</td>
+            <td><code>VoiceCategoryParser</code><span class="file-path">util/VoiceCategoryParser.kt</span></td>
+            <td>Gemeinsamer Parser für <code>MainViewModel</code> und <code>QuickRecordViewModel</code>: Entspricht das erste diktierte Wort einem Kategorienamen oder einem seiner Komma-Aliase, wird der Eintrag dieser Kategorie zugewiesen und das Triggerwort entfernt (Papierkorb <em>Gelöscht</em> ist ausgeschlossen).</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Schnelleinstellungs-Kachel (Quick Settings Tile)</span></td>
+            <td>Android-QS-Kachel 🎤 <span class="ui-label">Spracheintrag</span> · <span class="ui-label">Eintrag diktieren</span></td>
+            <td><code>QuickRecordTileService</code><span class="file-path">QuickRecordTileService.kt</span></td>
+            <td>Dauerhafte Android-Schnelleinstellungs-Kachel (<code>TileService</code>, Icon <code>ic_quick_record_mic</code>). <span class="gesture-tag">Tap</span> Startet per <code>startActivityAndCollapse()</code> das <strong>Schnellaufnahme-Overlay</strong> – auch direkt vom Sperrbildschirm ohne Entsperren. Synchronisiert seinen Status automatisch mit <code>SettingsRepository.isQuickSettingsTileAdded</code> und bietet <code>requestAddTile()</code> über <code>StatusBarManager</code>.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Schnellaufnahme-Overlay</span></td>
+            <td>Transluzente Material-3-Karte über Sperrbildschirm / laufender App</td>
+            <td><code>QuickRecordActivity</code> · <code>QuickRecordScreen</code> · <code>QuickRecordViewModel</code><span class="file-path">QuickRecordActivity.kt · QuickRecordViewModel.kt</span></td>
+            <td>Datenschutz-isolierte Aufnahme-Activity (<code>showWhenLocked</code>, <code>singleInstance</code>, <code>taskAffinity=""</code>, <code>excludeFromRecents</code>), gestartet durch <strong>Schnelleinstellungs-Kachel</strong> oder <strong>Schnellaufnahme-Benachrichtigung</strong>. Zustände (<code>QuickRecordUiState</code>): <code>Listening</code> (<span class="ui-label">Ich höre zu…</span> mit <span class="ui-label">Abbrechen</span> / <span class="ui-label">Stopp</span>), <code>Processing</code>, <code>Saved</code> (am Sperrbildschirm ohne Text-/Kategorievorschau, Auto-Close), <code>QueuedOffline</code>, <code>Error</code> (<span class="ui-label">Nochmal</span> / <span class="ui-label">Schließen</span>) und <code>PermissionRequired</code>.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Pulsierender Mikrofon-Indikator &amp; Live-Transkript</span></td>
+            <td>Animierter roter Mikrofon-Kreis + scrollbare Live-Textvorschau</td>
+            <td><code>PulsingMicIndicator</code> · <code>LiveTranscriptPreview</code> · <code>liveTranscript</code></td>
+            <td>Zeigt im <strong>Schnellaufnahme-Overlay</strong> während der Aufnahme den pegelabhängigen Audio-Halo (<code>audioLevel</code>) sowie laufende Spracherkennungs-Teilergebnisse (<code>SpeechRecognitionManager.liveTranscript</code>).</td>
           </tr>
           <tr>
             <td><span class="term-badge">Schnellaufnahme-Benachrichtigung</span></td>
-            <td>Dauerhafte Android-Notification „Voice Journal“</td>
+            <td>Dauerhafte Android-Notification (<span class="ui-label">Start Listening</span>, Sperrbildschirm sichtbar)</td>
             <td><code>NotificationHelper</code><span class="file-path">util/NotificationHelper.kt</span></td>
-            <td>Persistente Benachrichtigung in der Statusleiste; ein Tap darauf bringt <code>MainActivity</code> in den Vordergrund und startet sofort die Sprachaufnahme.</td>
+            <td>Optionale persistente Benachrichtigung (<code>VISIBILITY_PUBLIC</code>), aktivierbar in den Einstellungen im Abschnitt <strong>Schnellaufnahme</strong>. <span class="gesture-tag">Tap</span> Startet direkt das datenschutz-isolierte <strong>Schnellaufnahme-Overlay</strong> (<code>QuickRecordActivity</code>).</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">ML Kit GenAI Spracherkennung (Offline)</span></td>
+            <td>On-Device-Spracherkennung über Android AICore</td>
+            <td><code>MlKitGenAiSpeechClient</code> · <code>DefaultMlKitGenAiSpeechClient</code> · <code>runMlKitRecognitionSession()</code><span class="file-path">util/MlKitGenAiSpeechClient.kt</span></td>
+            <td>Lokale Offline-Speech-to-Text-Engine (<code>com.google.mlkit:genai-speech-recognition</code>, <code>SpeechService.MLKIT_GENAI</code>) mit <code>warmup()</code>, Streaming-Teilergebnissen (<code>PartialText</code> / <code>FinalText</code>), Live-Audiopegel (<code>AudioLevel</code>), Stille-Auto-Stopp ab erstem erkannten Wort und eigenen <code>ERROR_MLKIT_*</code>-Fehlercodes.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Offline-Sprach-Warteschlange (Banner)</span></td>
+            <td>Hinweis-Banner oben in der Hauptansicht mit <span class="ui-label">Jetzt senden</span></td>
+            <td><code>PendingSpeechQueueBanner</code> · <code>PendingSpeechRetryWorker</code><span class="file-path">ui/screens/HomeScreen.kt · worker/PendingSpeechRetryWorker.kt</span></td>
+            <td>Speichert bei Google-Cloud-Netzwerkfehlern die Aufnahme lokal als WAV + Metadaten (<code>QuickRecordUiState.QueuedOffline</code>) und transkribiert sie automatisch bei Verbindung nach (oder manuell per Button im Banner).</td>
           </tr>
         </tbody>
       </table>
@@ -963,12 +1017,6 @@
             <td>⬇️ <span class="ui-label">Tagebuch importieren</span> · ⬆️ <span class="ui-label">Tagebuch exportieren</span></td>
             <td><code>JournalBackupManager</code></td>
             <td>Vollständiger Datenbank-Import (V1/V2/V3 JSON &amp; Legacy-Text) bzw. Komplett-Backup als <code>journal_YYYYMMDD_HHMMSS.json</code>.</td>
-          </tr>
-          <tr>
-            <td><span class="term-badge">Drawer: Benachrichtigung anzeigen</span></td>
-            <td>🔔 <span class="ui-label">Benachrichtigung anzeigen</span></td>
-            <td><code>NotificationHelper.showNotification()</code></td>
-            <td>Aktiviert die persistente <strong>Schnellaufnahme-Benachrichtigung</strong>.</td>
           </tr>
           <tr>
             <td><span class="term-badge">Entwickler-Menüpunkte</span></td>
@@ -1119,8 +1167,8 @@
           <tr>
             <td><span class="term-badge">Vorschau-Eintrags-Kachel</span></td>
             <td>Farbig getönte Karte mit linkem 4dp-Farbstreifen, Uhrzeit &amp; mehrzeiligem Text</td>
-            <td><code>DayPreviewEntryItem</code></td>
-            <td>Dynamische maximale Zeilenanzahl je nach Eintragsanzahl (<code>computePreviewMaxLines</code>: 6 Zeilen bei 1 Eintrag, 4 bei 2 Einträgen, sonst 3 Zeilen).<br /><span class="gesture-tag">Tap</span> Öffnet den Eintrag direkt im <strong>Eintrag-Editor</strong>.</td>
+            <td><code>DayPreviewEntryItem</code> · <code>EntryMarkupFormatter.formatAnnotated()</code></td>
+            <td>Dynamische maximale Zeilenanzahl je nach Eintragsanzahl (<code>computePreviewMaxLines</code>: 6 Zeilen bei 1 Eintrag, 4 bei 2 Einträgen, sonst 3 Zeilen) inkl. kompakter <strong>Eintrags-Markdown</strong>-Darstellung (H1/H2 &amp; Bullets).<br /><span class="gesture-tag">Tap</span> Öffnet den Eintrag direkt im <strong>Eintrag-Editor</strong>.</td>
           </tr>
           <tr>
             <td><span class="term-badge">Vorschau-Fußzeile (Aktionen)</span></td>
@@ -1287,8 +1335,8 @@
           <tr>
             <td><span class="term-badge">Import-Vorschau-Karte (wegwischbar)</span></td>
             <td>Eintrags-Vorschau in der Importliste</td>
-            <td><code>SwipeableEntryItem</code></td>
-            <td><span class="gesture-tag">Swipe links/rechts</span> Entfernt einzelne Einträge vor dem Speichern aus der Import-Auswahl.</td>
+            <td><code>SwipeableEntryItem</code> · <code>EntryMarkupFormatter.formatAnnotated()</code></td>
+            <td>Zeigt bis zu 3 Zeilen inkl. kompakter <strong>Eintrags-Markdown</strong>-Formatierung.<br /><span class="gesture-tag">Swipe links/rechts</span> Entfernt einzelne Einträge vor dem Speichern aus der Import-Auswahl.</td>
           </tr>
         </tbody>
       </table>
@@ -1298,8 +1346,8 @@
   <!-- 10. EINSTELLUNGEN -->
   <section class="glossary-section" data-category="settings">
     <div class="section-header">
-      <h2>10. Einstellungen</h2>
-      <span class="section-meta">SettingsActivity.kt · SettingsViewModel.kt · ui/screens/SettingsScreen.kt</span>
+      <h2>10. Einstellungen &amp; ML Kit GenAI</h2>
+      <span class="section-meta">SettingsActivity.kt · SettingsViewModel.kt · ui/screens/SettingsScreen.kt · MlKitGenAiSpeechClient.kt</span>
     </div>
     <div class="table-wrap">
       <table>
@@ -1326,15 +1374,21 @@
           </tr>
           <tr>
             <td><span class="term-badge">GPS-Tracking-Schalter &amp; Intervall-Regler</span></td>
-            <td>Switch <span class="ui-label">GPS-Tracking aktivieren</span> + Slider (15–60 Min.)</td>
-            <td><code>isGpsTrackingEnabled</code> / <code>gpsInterval</code> / <code>LocationWorker</code></td>
-            <td>Plant oder stoppt den periodischen Hintergrund-<code>WorkManager</code>-Job zur Standortaufzeichnung.</td>
+            <td>Switch <span class="ui-label">GPS-Tracking aktivieren</span> + Slider (5–60 Min.) &amp; Modus-Badge</td>
+            <td><code>isGpsTrackingEnabled</code> / <code>gpsInterval</code> / <code>LocationWorker</code> / <code>LocationTrackingService</code></td>
+            <td>Hybrides GPS-Logging: 15–60 Min. akkuschonend via <code>WorkManager</code>, 5–14 Min. hochfrequent via <code>LocationTrackingService</code> mit Akku-Warnhinweis.</td>
           </tr>
           <tr>
             <td><span class="term-badge">Webserver-Schalter &amp; Server-URL-Anzeige</span></td>
             <td>Switch <span class="ui-label">Webserver aktivieren</span> + <code>http://&lt;ip&gt;:8080</code></td>
             <td><code>isWebServerEnabled</code> / <code>WebServerService</code> / <code>WebServer</code></td>
             <td>Startet/stoppt den eingebetteten lokalen Ktor-REST-Server im WLAN als Foreground-Service und zeigt IP- sowie Hostnamen-URL an.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">Schnellaufnahme-Abschnitt (Einstellungen)</span></td>
+            <td>Abschnitt <span class="ui-label">Schnellaufnahme</span> mit <span class="ui-label">Benachrichtigung anzeigen</span> &amp; <span class="ui-label">Schnelleinstellungs-Kachel hinzufügen</span></td>
+            <td><code>onShowNotificationClicked</code> · <code>onAddQuickSettingsTileClicked</code> · <code>isQuickSettingsTileAdded</code></td>
+            <td>Aktiviert die dauerhafte <strong>Schnellaufnahme-Benachrichtigung</strong> bzw. stößt den Android-Systemdialog (<code>QuickRecordTileService.requestAddTile</code>) zum Hinzufügen der <strong>Schnelleinstellungs-Kachel</strong> an. Der Kachel-Button blendet sich automatisch aus, sobald die Kachel hinzugefügt wurde.</td>
           </tr>
           <tr>
             <td><span class="term-badge">Developer-Mode-Schalter</span></td>
@@ -1344,9 +1398,21 @@
           </tr>
           <tr>
             <td><span class="term-badge">Spracherkennungs-Auswahl</span></td>
-            <td>RadioButtons unter <span class="ui-label">Spracherkennung Dienst</span></td>
-            <td><code>SpeechService</code> (<code>ANDROID</code>, <code>GOOGLE_CLOUD</code>)</td>
-            <td>Wechselt zwischen Androids integriertem <code>SpeechRecognizer</code> und der Google Cloud Speech-to-Text REST API.</td>
+            <td>RadioButtons unter <span class="ui-label">Spracherkennung Dienst</span>: <span class="ui-label">Android SpeechRecognizer</span>, <span class="ui-label">Google Cloud Speech API</span>, <span class="ui-label">ML Kit GenAI (Offline)</span></td>
+            <td><code>SpeechService</code> (<code>ANDROID</code>, <code>GOOGLE_CLOUD</code>, <code>MLKIT_GENAI</code>)</td>
+            <td>Wechselt zwischen Androids integriertem <code>SpeechRecognizer</code>, der Google Cloud Speech-to-Text REST API und der lokalen On-Device-Engine <strong>ML Kit GenAI (Offline)</strong>.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">ML Kit GenAI Modell-Karte</span></td>
+            <td>Statuskarte <span class="ui-label">ML Kit GenAI Offline-Modell</span> mit Fortschrittsbalken, <span class="ui-label">Modell herunterladen</span> &amp; <span class="ui-label">Status prüfen</span></td>
+            <td><code>MlKitModelUiState</code> · <code>MlKitModelStateController</code> · <code>formatMlKitDownloadProgress()</code><span class="file-path">SettingsViewModel.kt · ui/screens/SettingsScreen.kt</span></td>
+            <td>Nur sichtbar bei gewählter <code>MLKIT_GENAI</code>-Engine: prüft die On-Device-Verfügbarkeit über Android AICore (<code>Checking</code>, <code>Available</code>, <code>Downloadable</code>, <code>Downloading</code> mit % &amp; MB, <code>Unavailable</code>, <code>Error</code>) und startet bei Bedarf den einmaligen Modell-Download per WLAN.</td>
+          </tr>
+          <tr>
+            <td><span class="term-badge">ML Kit GenAI Sprachparameter</span></td>
+            <td>2 Slider: <span class="ui-label">Maximale Aufnahmedauer</span> (5–60&nbsp;s) &amp; <span class="ui-label">Automatisch stoppen nach Stille</span> (500–5000&nbsp;ms)</td>
+            <td><code>maxRecordingTime</code> · <code>silenceTimeRequired</code></td>
+            <td>Nur sichtbar bei gewählter <code>MLKIT_GENAI</code>-Engine: konfiguriert die maximale Aufnahmelänge sowie die Stille-Zeit zum automatischen Beenden (erst aktiv nach dem ersten gesprochenen Wort).</td>
           </tr>
           <tr>
             <td><span class="term-badge">Cloud-Sprachparameter (API-Key &amp; Stille-Slider)</span></td>
@@ -1425,7 +1491,7 @@
 <div id="copy-toast" role="status" aria-live="polite">Kopiert!</div>
 
 <footer>
-  Voice Journal Glossar · Stand: Room Schema v18 · <code>GLOSSARY.html</code> im Projekt-Root
+  Voice Journal Glossar · Stand: Room Schema v19 · <code>GLOSSARY.html</code> im Projekt-Root
 </footer>
 
 <script>

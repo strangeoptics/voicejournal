@@ -70,6 +70,40 @@ sealed interface GeminiDescriptionUiState {
     ) : GeminiDescriptionUiState
 }
 
+internal class GeminiInsertionUndoBuffer {
+    private var snapshot: TextFieldValue? = null
+    private var token: Long = 0L
+
+    val hasSnapshot: Boolean
+        get() = snapshot != null
+
+    fun currentTokenOrNull(): Long? = if (snapshot != null) token else null
+
+    fun record(previousContent: TextFieldValue): Long {
+        snapshot = previousContent
+        token += 1L
+        return token
+    }
+
+    fun consume(): TextFieldValue? {
+        val previous = snapshot ?: return null
+        snapshot = null
+        return previous
+    }
+
+    fun clearIfMatches(expectedToken: Long): Boolean {
+        if (snapshot != null && token == expectedToken) {
+            snapshot = null
+            return true
+        }
+        return false
+    }
+
+    fun clear() {
+        snapshot = null
+    }
+}
+
 class EditEntryViewModel(
     private val repository: JournalRepository,
     private val settingsRepository: SettingsRepository,
@@ -262,6 +296,10 @@ class EditEntryViewModel(
     val geminiDescriptionState: StateFlow<GeminiDescriptionUiState> =
         _geminiDescriptionState.asStateFlow()
 
+    private val geminiInsertionUndoBuffer = GeminiInsertionUndoBuffer()
+    private val _hasGeminiInsertionUndo = MutableStateFlow(false)
+    val hasGeminiInsertionUndo: StateFlow<Boolean> = _hasGeminiInsertionUndo.asStateFlow()
+
     private var geminiDescriptionJob: Job? = null
 
     private val _hasImage = MutableStateFlow(false)
@@ -351,10 +389,14 @@ class EditEntryViewModel(
     }
 
     fun updateContent(newContent: TextFieldValue) {
+        if (newContent.text != _entryContent.value.text) {
+            clearGeminiInsertionUndoInternal()
+        }
         _entryContent.value = newContent
     }
 
     fun insertDictatedText(recognizedText: String) {
+        clearGeminiInsertionUndoInternal()
         _entryContent.value = mergeDictatedText(_entryContent.value, recognizedText)
     }
 
@@ -513,8 +555,11 @@ class EditEntryViewModel(
         if (currentState !is GeminiDescriptionUiState.Editing) return false
         if (currentState.draftText.isBlank()) return false
 
+        val previous = _entryContent.value
+        geminiInsertionUndoBuffer.record(previous)
+        _hasGeminiInsertionUndo.value = true
         _entryContent.value = insertDescriptionAfterRange(
-            current = _entryContent.value,
+            current = previous,
             originalSelection = currentState.selectionRange,
             description = currentState.draftText
         )
@@ -527,12 +572,37 @@ class EditEntryViewModel(
         if (currentState !is GeminiDescriptionUiState.Placing) return false
         if (currentState.textToInsert.isBlank()) return false
 
+        val previous = _entryContent.value
+        geminiInsertionUndoBuffer.record(previous)
+        _hasGeminiInsertionUndo.value = true
         _entryContent.value = insertDescriptionAtSelection(
-            current = _entryContent.value,
+            current = previous,
             description = currentState.textToInsert
         )
         _geminiDescriptionState.value = GeminiDescriptionUiState.Idle
         return true
+    }
+
+    fun currentGeminiInsertionUndoToken(): Long? = geminiInsertionUndoBuffer.currentTokenOrNull()
+
+    fun undoLastGeminiInsertion(): Boolean {
+        val restored = geminiInsertionUndoBuffer.consume() ?: return false
+        _hasGeminiInsertionUndo.value = false
+        _entryContent.value = restored
+        return true
+    }
+
+    fun clearGeminiInsertionUndo(token: Long) {
+        if (geminiInsertionUndoBuffer.clearIfMatches(token)) {
+            _hasGeminiInsertionUndo.value = false
+        }
+    }
+
+    private fun clearGeminiInsertionUndoInternal() {
+        if (geminiInsertionUndoBuffer.hasSnapshot) {
+            geminiInsertionUndoBuffer.clear()
+            _hasGeminiInsertionUndo.value = false
+        }
     }
 
     fun dismissGeminiDescription() {
@@ -569,6 +639,7 @@ class EditEntryViewModel(
 
         val markup = GlossaryUtils.formatAsMarkup(cleanTerm)
         if (markup.isNotEmpty()) {
+            clearGeminiInsertionUndoInternal()
             _entryContent.value = replaceSelectionWithGlossaryMarkup(
                 current = _entryContent.value,
                 targetRange = currentState.selectionRange,
@@ -597,6 +668,7 @@ class EditEntryViewModel(
         }
         if (markup.isEmpty()) return false
 
+        clearGeminiInsertionUndoInternal()
         _entryContent.value = replaceSelectionWithGlossaryMarkup(
             current = current,
             targetRange = TextRange(selMin, selMax),
@@ -640,6 +712,7 @@ class EditEntryViewModel(
         }
         if (markup.isEmpty()) return false
 
+        clearGeminiInsertionUndoInternal()
         _entryContent.value = replaceSelectionWithGlossaryMarkup(
             current = current,
             targetRange = TextRange(selMin, selMax),

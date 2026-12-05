@@ -68,6 +68,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -258,6 +262,7 @@ fun EditEntryScreen(
 ) {
     val entryContent by viewModel.entryContent.collectAsStateWithLifecycle()
     val geminiDescriptionState by viewModel.geminiDescriptionState.collectAsStateWithLifecycle()
+    val hasGeminiInsertionUndo by viewModel.hasGeminiInsertionUndo.collectAsStateWithLifecycle()
     val glossaryEntries by viewModel.glossaryEntries.collectAsStateWithLifecycle()
     val hasImage by viewModel.hasImage.collectAsStateWithLifecycle()
     val startDateTimeMillis by viewModel.startDateTime.collectAsStateWithLifecycle()
@@ -290,6 +295,13 @@ fun EditEntryScreen(
     var isContentExpanded by rememberSaveable { mutableStateOf(false) }
     var showGlossaryLinkSheet by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(hasGeminiInsertionUndo) {
+        if (!hasGeminiInsertionUndo) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
 
     EntryPickerDialogs(
         activePicker = activePicker,
@@ -369,6 +381,24 @@ fun EditEntryScreen(
         }
     }
 
+    val showGeminiInsertedUndoSnackbar: () -> Unit = {
+        val undoToken = viewModel.currentGeminiInsertionUndoToken()
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = context.getString(R.string.gemini_inserted_toast),
+                actionLabel = context.getString(R.string.action_undo),
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.undoLastGeminiInsertion()
+            } else if (undoToken != null) {
+                viewModel.clearGeminiInsertionUndo(undoToken)
+            }
+        }
+    }
+
     GeminiDescriptionBottomSheet(
         state = geminiDescriptionState,
         onDraftChanged = viewModel::updateGeminiDraft,
@@ -376,11 +406,7 @@ fun EditEntryScreen(
         onCopy = copyDescriptionToClipboard,
         onInsertAfterSelection = {
             if (viewModel.insertGeminiDescriptionAfterSelection()) {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.gemini_inserted_toast),
-                    Toast.LENGTH_SHORT
-                ).show()
+                showGeminiInsertedUndoSnackbar()
             }
         },
         onChoosePosition = viewModel::enterGeminiPlacementMode,
@@ -446,6 +472,12 @@ fun EditEntryScreen(
     }
 
     Scaffold(
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.imePadding()
+            )
+        },
         topBar = {
             TopAppBar(
                 title = { Text(if (isNewEntry) "New Entry" else "Edit Entry") },
@@ -541,11 +573,7 @@ fun EditEntryScreen(
                         state = state,
                         onInsertHere = {
                             if (viewModel.insertGeminiDescriptionAtCurrentSelection()) {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.gemini_inserted_toast),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                showGeminiInsertedUndoSnackbar()
                             }
                         },
                         onCopy = copyDescriptionToClipboard,

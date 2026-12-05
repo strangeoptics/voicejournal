@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -389,5 +390,44 @@ class GeminiDescriptionTest {
         assertEquals(GeminiProvider.AUTO, GeminiProvider.fromPrefValue("unknown"))
         assertEquals(GeminiProvider.ON_DEVICE, GeminiProvider.fromPrefValue("on_device"))
         assertEquals(GeminiProvider.CLOUD, GeminiProvider.fromPrefValue("CLOUD"))
+    }
+
+    @Test
+    fun `geminiInsertionUndoBuffer restores exact previous TextFieldValue once`() {
+        val buffer = GeminiInsertionUndoBuffer()
+        assertFalse(buffer.hasSnapshot)
+        assertNull(buffer.currentTokenOrNull())
+        assertNull(buffer.consume())
+
+        val previous = TextFieldValue("Über Photosynthese gelesen.", selection = TextRange(5, 18))
+        val token = buffer.record(previous)
+        assertTrue(buffer.hasSnapshot)
+        assertEquals(token, buffer.currentTokenOrNull())
+
+        val restored = buffer.consume()
+        assertEquals(previous, restored)
+        assertFalse(buffer.hasSnapshot)
+        assertNull(buffer.currentTokenOrNull())
+        assertNull(buffer.consume())
+    }
+
+    @Test
+    fun `geminiInsertionUndoBuffer ignores stale token clear after newer insertion`() {
+        val buffer = GeminiInsertionUndoBuffer()
+        val first = TextFieldValue("Erster Zustand", selection = TextRange(6))
+        val second = TextFieldValue("Zweiter Zustand", selection = TextRange(0, 7))
+
+        val firstToken = buffer.record(first)
+        val secondToken = buffer.record(second)
+
+        assertFalse(buffer.clearIfMatches(firstToken))
+        assertEquals(secondToken, buffer.currentTokenOrNull())
+        assertTrue(buffer.hasSnapshot)
+        assertEquals(second, buffer.consume())
+
+        val thirdToken = buffer.record(first)
+        assertTrue(buffer.clearIfMatches(thirdToken))
+        assertFalse(buffer.hasSnapshot)
+        assertNull(buffer.consume())
     }
 }

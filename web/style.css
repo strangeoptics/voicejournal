@@ -462,6 +462,39 @@ h1 {
     margin-top: 14px;
 }
 
+.glossary-gemini-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.glossary-btn-gemini {
+    background-color: #eef2ff;
+    border-color: #c7d2fe;
+    color: #3730a3;
+    font-weight: 500;
+}
+
+.glossary-btn-gemini:hover:not(:disabled) {
+    background-color: #e0e7ff;
+    border-color: #a5b4fc;
+}
+
+.glossary-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.glossary-gemini-source {
+    font-size: 0.8em;
+    font-weight: 500;
+    color: #1e40af;
+    background-color: #dbeafe;
+    padding: 3px 8px;
+    border-radius: 999px;
+}
+
 @media (max-width: 600px) {
     .controls {
         margin-top: 28px;

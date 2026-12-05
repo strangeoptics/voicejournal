@@ -340,9 +340,89 @@ function buildGlossaryIndex(entries) {
 }
 
 /**
+ * Extracts a compact surrounding snippet around [selectionStart, selectionEnd)
+ * for Gemini disambiguation, mirroring GeminiPromptBuilder.extractSurroundingContext.
+ * @param {string} fullText
+ * @param {number} selectionStart
+ * @param {number} selectionEnd
+ * @param {number} [maxRadius=150]
+ * @returns {string | null}
+ */
+function extractSurroundingContext(fullText, selectionStart, selectionEnd, maxRadius = 150) {
+    if (!fullText || !fullText.trim()) return null;
+    const start = Math.max(0, Math.min(selectionStart, fullText.length));
+    const end = Math.max(start, Math.min(selectionEnd, fullText.length));
+    if (start === end) return null;
+
+    const selectedTrimmed = fullText.slice(start, end).trim();
+    const fullTrimmed = fullText.trim();
+    if (!selectedTrimmed || selectedTrimmed === fullTrimmed) {
+        return null;
+    }
+
+    const windowStart = Math.max(0, start - maxRadius);
+    const windowEnd = Math.min(fullText.length, end + maxRadius);
+
+    let adjustedStart = 0;
+    if (windowStart > 0) {
+        const boundary = fullText.indexOf(' ', windowStart);
+        adjustedStart = boundary >= windowStart && boundary < start ? boundary + 1 : windowStart;
+    }
+
+    let adjustedEnd = fullText.length;
+    if (windowEnd < fullText.length) {
+        const boundary = fullText.lastIndexOf(' ', windowEnd);
+        adjustedEnd = boundary >= end && boundary <= windowEnd ? boundary : windowEnd;
+    }
+
+    const snippet = fullText.slice(adjustedStart, adjustedEnd).trim();
+    return snippet && snippet !== selectedTrimmed ? snippet : null;
+}
+
+/**
+ * Maps a Gemini proxy error into a user-friendly German error message.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function formatGeminiProxyError(error) {
+    if (error instanceof ApiHttpError) {
+        if (error.status === 404) {
+            return 'Der verbundene Webserver unterstützt noch keine Gemini-Vorschläge. Bitte die Voice-Journal-App aktualisieren.';
+        }
+        switch (error.errorKind) {
+            case 'PROXY_DISABLED':
+                return 'Der Gemini-Proxy ist in den Webserver-Einstellungen der Android-App deaktiviert.';
+            case 'EMPTY_SELECTION':
+                return 'Bitte zuerst einen Begriff eingeben.';
+            case 'MISSING_API_KEY':
+                return 'Gemini-API-Key fehlt in den Einstellungen der Android-App.';
+            case 'INVALID_API_KEY':
+                return 'Ungültiger Gemini-API-Key. Bitte in den Einstellungen der Android-App prüfen.';
+            case 'ON_DEVICE_UNAVAILABLE':
+                return 'Gemini Nano ist auf dem Smartphone nicht verfügbar. Bitte in den App-Einstellungen Cloud-Modus oder einen API-Key konfigurieren.';
+            case 'ON_DEVICE_DOWNLOADABLE':
+                return 'Das Gemini-Nano-Modell wurde auf dem Smartphone noch nicht heruntergeladen.';
+            case 'ON_DEVICE_DOWNLOADING':
+                return 'Das Gemini-Nano-Modell wird auf dem Smartphone gerade heruntergeladen. Bitte kurz warten.';
+            case 'ON_DEVICE_QUOTA_EXCEEDED':
+                return 'Das On-Device-KI-Kontingent wurde vorübergehend erreicht. Bitte später erneut versuchen.';
+            case 'RATE_LIMITED':
+                return 'Gemini-API-Limit erreicht. Bitte kurz warten und erneut versuchen.';
+            case 'NETWORK_ERROR':
+                return 'Netzwerkfehler bei Gemini. Bitte Verbindung des Smartphones prüfen.';
+            case 'EMPTY_RESPONSE':
+                return 'Gemini hat keine Antwort geliefert. Bitte erneut versuchen.';
+            default:
+                return error.detail || 'Beschreibung konnte nicht erstellt werden.';
+        }
+    }
+    return 'Verbindung zum lokalen Webserver fehlgeschlagen. Läuft der Server auf dem Smartphone?';
+}
+
+/**
  * @typedef {{
  *   index: Map<string, GlossaryEntryDto>,
- *   onTermClick: (match: { displayText: string, normalizedKey: string }) => void
+ *   onTermClick: (match: { displayText: string, normalizedKey: string, surroundingContext: string | null }) => void
  * }} GlossaryRenderContext
  */
 
@@ -420,11 +500,16 @@ function appendInlineMarkupText(parent, text, highlightRegex, glossaryContext) {
         }
         appendHighlightedText(btn, displayText, highlightRegex);
 
+        const surroundingContext = extractSurroundingContext(
+            text,
+            match.index,
+            match.index + match[0].length
+        );
         btn.addEventListener('mousedown', (e) => e.stopPropagation());
         btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            glossaryContext.onTermClick({ displayText, normalizedKey });
+            glossaryContext.onTermClick({ displayText, normalizedKey, surroundingContext });
         });
 
         parent.appendChild(btn);
@@ -987,6 +1072,15 @@ function initVoiceJournalApp() {
     let glossaryIndex = new Map();
     /** @type {AbortController | null} */
     let activeGlossaryAbortController = null;
+    /** @type {AbortController | null} */
+    let activeGeminiAbortController = null;
+
+    function cancelActiveGeminiRequest() {
+        if (activeGeminiAbortController) {
+            activeGeminiAbortController.abort();
+            activeGeminiAbortController = null;
+        }
+    }
 
     /**
      * @returns {GlossaryRenderContext}
@@ -995,7 +1089,7 @@ function initVoiceJournalApp() {
         return {
             index: glossaryIndex,
             onTermClick: (match) => {
-                openGlossaryLookupModal(match.displayText, match.normalizedKey);
+                openGlossaryLookupModal(match.displayText, match.normalizedKey, match.surroundingContext);
             }
         };
     }
@@ -1053,6 +1147,7 @@ function initVoiceJournalApp() {
     }
 
     function closeGlossaryModal() {
+        cancelActiveGeminiRequest();
         glossaryModal.style.display = 'none';
         clearGlossaryError();
     }
@@ -1080,6 +1175,7 @@ function initVoiceJournalApp() {
      * @param {string} [initialFilter='']
      */
     function openGlossaryListModal(initialFilter = '') {
+        cancelActiveGeminiRequest();
         clearGlossaryError();
         glossaryModalTitle.textContent = 'Glossar';
         glossaryModalBody.textContent = '';
@@ -1219,8 +1315,10 @@ function initVoiceJournalApp() {
      * Opens the lookup modal for a clicked `?Term` token (resolved or unknown).
      * @param {string} displayText
      * @param {string} normalizedKey
+     * @param {string | null} [surroundingContext=null]
      */
-    function openGlossaryLookupModal(displayText, normalizedKey) {
+    function openGlossaryLookupModal(displayText, normalizedKey, surroundingContext = null) {
+        cancelActiveGeminiRequest();
         clearGlossaryError();
         glossaryModalBody.textContent = '';
 
@@ -1259,7 +1357,11 @@ function initVoiceJournalApp() {
             editBtn.classList.add('glossary-btn', 'glossary-btn-primary');
             editBtn.textContent = 'Bearbeiten';
             editBtn.addEventListener('click', () => {
-                openGlossaryEditorModal({ entry: resolved, returnToLookup: true });
+                openGlossaryEditorModal({
+                    entry: resolved,
+                    surroundingContext,
+                    returnToLookup: true
+                });
             });
 
             const searchBtn = document.createElement('button');
@@ -1318,7 +1420,11 @@ function initVoiceJournalApp() {
             createBtn.classList.add('glossary-btn', 'glossary-btn-primary');
             createBtn.textContent = 'Neu anlegen';
             createBtn.addEventListener('click', () => {
-                openGlossaryEditorModal({ initialTerm: displayText, returnToLookup: true });
+                openGlossaryEditorModal({
+                    initialTerm: displayText,
+                    surroundingContext,
+                    returnToLookup: true
+                });
             });
             actions.appendChild(createBtn);
 
@@ -1349,6 +1455,7 @@ function initVoiceJournalApp() {
      * @param {string} aliasToLink
      */
     function openGlossaryLinkAliasModal(aliasToLink) {
+        cancelActiveGeminiRequest();
         clearGlossaryError();
         glossaryModalTitle.textContent = `Alias verknüpfen: ${aliasToLink}`;
         glossaryModalBody.textContent = '';
@@ -1443,9 +1550,10 @@ function initVoiceJournalApp() {
 
     /**
      * Opens the create/edit form inside the glossary modal.
-     * @param {{ entry?: GlossaryEntryDto | null, initialTerm?: string, returnToLookup?: boolean }} options
+     * @param {{ entry?: GlossaryEntryDto | null, initialTerm?: string, surroundingContext?: string | null, returnToLookup?: boolean }} options
      */
     function openGlossaryEditorModal(options) {
+        cancelActiveGeminiRequest();
         const editing = options.entry || null;
         clearGlossaryError();
         glossaryModalTitle.textContent = editing ? 'Glossar-Eintrag bearbeiten' : 'Neuer Glossar-Eintrag';
@@ -1478,6 +1586,74 @@ function initVoiceJournalApp() {
         descInput.value = editing ? editing.description : '';
         descLabel.appendChild(descInput);
 
+        const geminiRow = document.createElement('div');
+        geminiRow.classList.add('glossary-gemini-row');
+
+        const geminiBtn = document.createElement('button');
+        geminiBtn.type = 'button';
+        geminiBtn.classList.add('glossary-btn', 'glossary-btn-gemini');
+        geminiBtn.textContent = '✨ Mit Gemini vorschlagen';
+
+        const geminiSourceBadge = document.createElement('span');
+        geminiSourceBadge.classList.add('glossary-gemini-source');
+        geminiSourceBadge.hidden = true;
+
+        geminiRow.appendChild(geminiBtn);
+        geminiRow.appendChild(geminiSourceBadge);
+
+        let isGeneratingGemini = false;
+        const updateGeminiButtonState = () => {
+            const hasTerm = displayGlossaryTerm(termInput.value).length > 0;
+            geminiBtn.disabled = isGeneratingGemini || !hasTerm;
+        };
+        updateGeminiButtonState();
+        termInput.addEventListener('input', updateGeminiButtonState);
+
+        geminiBtn.addEventListener('click', async () => {
+            const cleanTerm = displayGlossaryTerm(termInput.value);
+            if (!cleanTerm || isGeneratingGemini) return;
+
+            clearGlossaryError();
+            geminiSourceBadge.hidden = true;
+            cancelActiveGeminiRequest();
+
+            const controller = new AbortController();
+            activeGeminiAbortController = controller;
+            isGeneratingGemini = true;
+            geminiBtn.disabled = true;
+            geminiBtn.textContent = '⏳ Vorschlag wird erstellt…';
+
+            try {
+                const response = await apiClient.describeWithGemini(
+                    {
+                        text: cleanTerm,
+                        surroundingContext: options.surroundingContext || null
+                    },
+                    controller.signal
+                );
+                if (controller.signal.aborted) return;
+                descInput.value = response.description;
+                geminiSourceBadge.textContent = response.source === 'ON_DEVICE'
+                    ? 'Gemini Nano (Offline)'
+                    : 'Gemini Cloud';
+                geminiSourceBadge.hidden = false;
+                descInput.focus();
+            } catch (err) {
+                if (err instanceof DOMException && err.name === 'AbortError') {
+                    return;
+                }
+                console.error('Gemini-Vorschlag fehlgeschlagen:', err);
+                showGlossaryError(formatGeminiProxyError(err));
+            } finally {
+                if (activeGeminiAbortController === controller) {
+                    activeGeminiAbortController = null;
+                }
+                isGeneratingGemini = false;
+                geminiBtn.textContent = '✨ Mit Gemini vorschlagen';
+                updateGeminiButtonState();
+            }
+        });
+
         const actions = document.createElement('div');
         actions.classList.add('glossary-actions-row');
 
@@ -1491,10 +1667,11 @@ function initVoiceJournalApp() {
         cancelBtn.classList.add('glossary-btn');
         cancelBtn.textContent = 'Abbrechen';
         cancelBtn.addEventListener('click', () => {
+            cancelActiveGeminiRequest();
             if (options.returnToLookup && editing) {
-                openGlossaryLookupModal(editing.term, normalizeGlossaryKey(editing.term));
+                openGlossaryLookupModal(editing.term, normalizeGlossaryKey(editing.term), options.surroundingContext || null);
             } else if (options.returnToLookup && options.initialTerm) {
-                openGlossaryLookupModal(options.initialTerm, normalizeGlossaryKey(options.initialTerm));
+                openGlossaryLookupModal(options.initialTerm, normalizeGlossaryKey(options.initialTerm), options.surroundingContext || null);
             } else {
                 openGlossaryListModal();
             }
@@ -1506,10 +1683,12 @@ function initVoiceJournalApp() {
         form.appendChild(termLabel);
         form.appendChild(aliasesLabel);
         form.appendChild(descLabel);
+        form.appendChild(geminiRow);
         form.appendChild(actions);
 
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
+            cancelActiveGeminiRequest();
             clearGlossaryError();
             const term = displayGlossaryTerm(termInput.value);
             const aliases = aliasesInput.value.trim();
@@ -1545,7 +1724,7 @@ function initVoiceJournalApp() {
                     );
                 }
                 if (options.returnToLookup) {
-                    openGlossaryLookupModal(saved.term, normalizeGlossaryKey(saved.term));
+                    openGlossaryLookupModal(saved.term, normalizeGlossaryKey(saved.term), options.surroundingContext || null);
                 } else {
                     openGlossaryListModal();
                 }

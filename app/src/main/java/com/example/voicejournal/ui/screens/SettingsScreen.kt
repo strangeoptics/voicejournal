@@ -143,6 +143,7 @@ private val TruncationPresets = listOf(80, 160, 300, 500)
 fun SettingsScreen(
     isGpsTrackingEnabled: Boolean,
     isWebServerEnabled: Boolean,
+    isWebServerGeminiProxyEnabled: Boolean = true,
     ipAddress: String,
     dnsName: String,
     gpsInterval: Int,
@@ -162,6 +163,7 @@ fun SettingsScreen(
     geminiNanoModelUiState: MlKitModelUiState = MlKitModelUiState.Checking,
     onGpsEnableChanged: (Boolean) -> Unit,
     onWebServerEnableChanged: (Boolean) -> Unit,
+    onWebServerGeminiProxyEnableChanged: (Boolean) -> Unit = {},
     onGpsIntervalChanged: (Int) -> Unit,
     onSpeechServiceChanged: (SpeechService) -> Unit,
     onApiKeyChanged: (String) -> Unit,
@@ -1251,6 +1253,36 @@ fun SettingsScreen(
                                     CopyableAddressPill(
                                         url = dnsUrl,
                                         onCopy = { copyUrlToClipboard(dnsUrl) }
+                                    )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onWebServerGeminiProxyEnableChanged(!isWebServerGeminiProxyEnabled)
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.settings_webserver_gemini_proxy_title),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_webserver_gemini_proxy_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isWebServerGeminiProxyEnabled,
+                                        onCheckedChange = onWebServerGeminiProxyEnableChanged
                                     )
                                 }
                             }

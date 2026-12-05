@@ -40,6 +40,7 @@ class SettingsActivity : ComponentActivity() {
             VoicejournalTheme {
                 val isGpsTrackingEnabled by viewModel.isGpsTrackingEnabled.collectAsStateWithLifecycle()
                 val isWebServerEnabled by viewModel.isWebServerEnabled.collectAsStateWithLifecycle()
+                val isWebServerGeminiProxyEnabled by viewModel.isWebServerGeminiProxyEnabled.collectAsStateWithLifecycle()
                 val gpsInterval by viewModel.gpsInterval.collectAsStateWithLifecycle()
                 val speechService by viewModel.speechService.collectAsStateWithLifecycle()
                 val googleCloudApiKey by viewModel.googleCloudApiKey.collectAsStateWithLifecycle()
@@ -118,6 +119,7 @@ class SettingsActivity : ComponentActivity() {
                 SettingsScreen(
                     isGpsTrackingEnabled = isGpsTrackingEnabled,
                     isWebServerEnabled = isWebServerEnabled,
+                    isWebServerGeminiProxyEnabled = isWebServerGeminiProxyEnabled,
                     ipAddress = ipAddress,
                     dnsName = dnsName,
                     gpsInterval = gpsInterval,
@@ -167,6 +169,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     },
                     onWebServerEnableChanged = viewModel::saveWebServerEnabled,
+                    onWebServerGeminiProxyEnableChanged = viewModel::saveWebServerGeminiProxyEnabled,
                     onGpsIntervalChanged = viewModel::saveGpsInterval,
                     onSpeechServiceChanged = viewModel::saveSpeechService,
                     onApiKeyChanged = viewModel::saveApiKey,

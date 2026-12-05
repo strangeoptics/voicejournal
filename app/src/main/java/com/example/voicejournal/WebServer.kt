@@ -3,13 +3,21 @@ package com.example.voicejournal
 import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.CreateJournalEntryDto
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GeminiDescribeRequestDto
+import com.example.voicejournal.data.GeminiDescribeResponseDto
+import com.example.voicejournal.data.GeminiErrorResponseDto
 import com.example.voicejournal.data.GlossaryEntry
 import com.example.voicejournal.data.GlossaryUtils
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalEntryDto
 import com.example.voicejournal.data.JournalRepository
+import com.example.voicejournal.data.SettingsRepository
 import com.example.voicejournal.data.UpsertGlossaryEntryDto
 import com.example.voicejournal.data.toDto
+import com.example.voicejournal.util.GeminiDescriptionGenerator
+import com.example.voicejournal.util.GeminiDescriptionResult
+import com.example.voicejournal.util.GeminiErrorKind
+import com.example.voicejournal.util.GeminiPromptBuilder
 import com.example.voicejournal.util.TimeZoneUtils
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -67,10 +75,17 @@ internal interface WebServerDataSource {
         existingId: UUID? = null
     ): GlossaryEntry
     suspend fun deleteGlossaryEntry(id: UUID)
+    fun isGeminiProxyEnabled(): Boolean = false
+    suspend fun describeWithGemini(
+        text: String,
+        surroundingContext: String? = null
+    ): GeminiDescriptionResult = GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_UNAVAILABLE)
 }
 
 private class RepositoryWebServerDataSource(
-    private val repository: JournalRepository
+    private val repository: JournalRepository,
+    private val settingsRepository: SettingsRepository?,
+    private val descriptionGenerator: GeminiDescriptionGenerator?
 ) : WebServerDataSource {
     override suspend fun getAllCategoriesList(): List<Category> =
         repository.getAllCategoriesList()
@@ -135,14 +150,48 @@ private class RepositoryWebServerDataSource(
 
     override suspend fun deleteGlossaryEntry(id: UUID) =
         repository.deleteGlossaryEntry(id)
+
+    override fun isGeminiProxyEnabled(): Boolean =
+        settingsRepository?.isWebServerGeminiProxyEnabled?.value == true &&
+            descriptionGenerator != null
+
+    override suspend fun describeWithGemini(
+        text: String,
+        surroundingContext: String?
+    ): GeminiDescriptionResult {
+        val settings = settingsRepository
+            ?: return GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_UNAVAILABLE)
+        val generator = descriptionGenerator
+            ?: return GeminiDescriptionResult.Error(GeminiErrorKind.ON_DEVICE_UNAVAILABLE)
+        val effectiveContext = if (settings.geminiIncludeContext.value) {
+            surroundingContext?.trim()?.takeIf { it.isNotEmpty() }?.take(WebServer.MAX_GEMINI_CONTEXT_LENGTH)
+        } else {
+            null
+        }
+        return generator.generateDescription(
+            selectedText = text,
+            surroundingContext = effectiveContext,
+            provider = settings.geminiProvider.value,
+            apiKey = settings.geminiApiKey.value,
+            systemInstruction = GeminiPromptBuilder.resolveSystemInstruction(
+                settings.geminiSystemPrompt.value
+            )
+        )
+    }
 }
 
-class WebServer(private val repository: JournalRepository) {
+class WebServer(
+    private val repository: JournalRepository,
+    private val settingsRepository: SettingsRepository? = null,
+    private val descriptionGenerator: GeminiDescriptionGenerator? = null
+) {
 
     companion object {
         const val DEFAULT_PORT = 8080
         const val DEFAULT_PAGE_SIZE = 10
         const val MAX_PAGE_SIZE = 500
+        const val MAX_GEMINI_TEXT_LENGTH = 500
+        const val MAX_GEMINI_CONTEXT_LENGTH = 600
     }
 
     @Volatile
@@ -154,7 +203,11 @@ class WebServer(private val repository: JournalRepository) {
     @Synchronized
     fun start() {
         if (isRunning) return
-        val dataSource = RepositoryWebServerDataSource(repository)
+        val dataSource = RepositoryWebServerDataSource(
+            repository = repository,
+            settingsRepository = settingsRepository,
+            descriptionGenerator = descriptionGenerator
+        )
         server = embeddedServer(Netty, port = DEFAULT_PORT) {
             configureWebServerApi(dataSource)
         }.start(wait = false)
@@ -164,6 +217,7 @@ class WebServer(private val repository: JournalRepository) {
     fun stop() {
         server?.stop(1000, 2000)
         server = null
+        runCatching { descriptionGenerator?.close() }
     }
 }
 
@@ -471,7 +525,114 @@ internal fun Application.configureWebServerApi(dataSource: WebServerDataSource) 
             dataSource.deleteGlossaryEntry(id)
             call.respond(HttpStatusCode.NoContent)
         }
+        post("/gemini/describe") {
+            if (!dataSource.isGeminiProxyEnabled()) {
+                call.respond(
+                    HttpStatusCode.Forbidden,
+                    GeminiErrorResponseDto(
+                        errorKind = "PROXY_DISABLED",
+                        message = "Der Gemini-Proxy ist in den Webserver-Einstellungen der Android-App deaktiviert."
+                    )
+                )
+                return@post
+            }
+
+            val dto = try {
+                call.receive<GeminiDescribeRequestDto>()
+            } catch (e: Exception) {
+                if (e is BadRequestException || e is ContentTransformationException || e is SerializationException) {
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        GeminiErrorResponseDto(
+                            errorKind = "INVALID_REQUEST",
+                            message = "Ungültige Gemini-Anfrage."
+                        )
+                    )
+                    return@post
+                }
+                throw e
+            }
+
+            val cleanText = dto.text.trim().take(WebServer.MAX_GEMINI_TEXT_LENGTH)
+            if (cleanText.isEmpty()) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    GeminiErrorResponseDto(
+                        errorKind = GeminiErrorKind.EMPTY_SELECTION.name,
+                        message = "Bitte zuerst einen Begriff oder Text eingeben."
+                    )
+                )
+                return@post
+            }
+
+            val cleanContext = dto.surroundingContext
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.take(WebServer.MAX_GEMINI_CONTEXT_LENGTH)
+
+            when (val result = dataSource.describeWithGemini(cleanText, cleanContext)) {
+                is GeminiDescriptionResult.Success -> {
+                    call.respond(
+                        HttpStatusCode.OK,
+                        GeminiDescribeResponseDto(
+                            description = result.text,
+                            source = result.source.name
+                        )
+                    )
+                }
+                is GeminiDescriptionResult.Error -> {
+                    val (status, errorBody) = mapGeminiErrorToHttpResponse(result)
+                    call.respond(status, errorBody)
+                }
+            }
+        }
     }
+}
+
+internal fun mapGeminiErrorToHttpResponse(
+    error: GeminiDescriptionResult.Error
+): Pair<HttpStatusCode, GeminiErrorResponseDto> {
+    val status = when (error.kind) {
+        GeminiErrorKind.EMPTY_SELECTION -> HttpStatusCode.BadRequest
+        GeminiErrorKind.MISSING_API_KEY,
+        GeminiErrorKind.INVALID_API_KEY,
+        GeminiErrorKind.ON_DEVICE_UNAVAILABLE,
+        GeminiErrorKind.ON_DEVICE_DOWNLOADABLE,
+        GeminiErrorKind.ON_DEVICE_DOWNLOADING -> HttpStatusCode.ServiceUnavailable
+        GeminiErrorKind.RATE_LIMITED,
+        GeminiErrorKind.ON_DEVICE_QUOTA_EXCEEDED -> HttpStatusCode.TooManyRequests
+        GeminiErrorKind.NETWORK_ERROR,
+        GeminiErrorKind.EMPTY_RESPONSE,
+        GeminiErrorKind.GENERIC -> HttpStatusCode.BadGateway
+    }
+    val message = when (error.kind) {
+        GeminiErrorKind.EMPTY_SELECTION ->
+            "Bitte zuerst einen Begriff oder Text eingeben."
+        GeminiErrorKind.MISSING_API_KEY ->
+            "Gemini-API-Key fehlt in den Einstellungen der Android-App."
+        GeminiErrorKind.ON_DEVICE_UNAVAILABLE ->
+            "Gemini Nano ist auf dem Smartphone nicht verfügbar. Bitte in den App-Einstellungen Cloud-Modus oder einen API-Key konfigurieren."
+        GeminiErrorKind.ON_DEVICE_DOWNLOADABLE ->
+            "Das Gemini-Nano-Modell wurde auf dem Smartphone noch nicht heruntergeladen."
+        GeminiErrorKind.ON_DEVICE_DOWNLOADING ->
+            "Das Gemini-Nano-Modell wird auf dem Smartphone gerade heruntergeladen. Bitte kurz warten."
+        GeminiErrorKind.ON_DEVICE_QUOTA_EXCEEDED ->
+            "Das On-Device-KI-Kontingent wurde vorübergehend erreicht. Bitte später erneut versuchen."
+        GeminiErrorKind.NETWORK_ERROR ->
+            "Netzwerkfehler bei Gemini. Bitte Verbindung des Smartphones prüfen."
+        GeminiErrorKind.INVALID_API_KEY ->
+            "Ungültiger Gemini-API-Key. Bitte in den Einstellungen der Android-App prüfen."
+        GeminiErrorKind.RATE_LIMITED ->
+            "Gemini-API-Limit erreicht. Bitte kurz warten und erneut versuchen."
+        GeminiErrorKind.EMPTY_RESPONSE ->
+            "Gemini hat keine Antwort geliefert. Bitte erneut versuchen."
+        GeminiErrorKind.GENERIC ->
+            error.detail?.takeIf { it.isNotBlank() } ?: "Beschreibung konnte nicht erstellt werden."
+    }
+    return status to GeminiErrorResponseDto(
+        errorKind = error.kind.name,
+        message = message
+    )
 }
 
 internal fun computeSafeOffset(page: Int, pageSize: Int): Int {

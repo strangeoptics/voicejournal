@@ -10,7 +10,7 @@ Mit der **KI-Kurzerklärung** lassen sich markierte Wörter, Fachbegriffe, Abkü
 - **Kontextbewusste Erklärungen:** Optional wird ein kompakter Textausschnitt rund um die Markierung (±150 Zeichen) mitgesendet, damit mehrdeutige Begriffe (z. B. *„Java“* oder *„Bank“*) richtig eingeordnet werden.
 - **Konfigurierbarer System-Prompt:** Stil, Länge und Sprache der Antworten lassen sich in den Einstellungen über einen eigenen System-Prompt anpassen und jederzeit auf den Standard zurücksetzen.
 - **Flexibles Einfügen im Editor:** Direkt hinter der Markierung einfügen, per interaktivem **Platzierungs-Banner** eine beliebige Cursor-Position im Text wählen oder den Entwurf in die Zwischenablage kopieren.
-- **Nahtlose Glossar-Integration:** Eine generierte Erklärung lässt sich per einem Tipp als Glossar-Eintrag speichern und im Text als `?Begriff` verlinken; außerdem steht **„Mit Gemini vorschlagen“** in allen Glossar-Dialogen der App bereit (siehe auch [Glossar-Dokumentation](./glossary.md)).
+- **Nahtlose Glossar- & Web-Client-Integration:** Eine generierte Erklärung lässt sich per einem Tipp als Glossar-Eintrag speichern und im Text als `?Begriff` verlinken; außerdem steht **„Mit Gemini vorschlagen“** in allen Glossar-Dialogen der Android-App sowie über den lokalen Webserver-Proxy (`POST /gemini/describe`) direkt im Browser-Glossar bereit (siehe auch [Glossar-Dokumentation](./glossary.md)).
 
 ---
 
@@ -75,13 +75,14 @@ Im Bottom Sheet stehen folgende Aktionen zur Verfügung:
 
 ---
 
-### Verwendung im Glossar
+### Verwendung im Glossar (Android & Web-Client)
 
-Die konfigurierte Gemini-Anbindung wird an drei weiteren Stellen wiederverwendet:
+Die konfigurierte Gemini-Anbindung wird an vier weiteren Stellen wiederverwendet:
 
 - **Glossar-Verwaltung** (*Seitenmenü → Glossar*): Beim Anlegen oder Bearbeiten eines Begriffs schlägt **„Mit Gemini vorschlagen“** automatisch eine prägnante Erklärung vor.
 - **Glossar-Verknüpfung im Editor**: Im Dialog *„Mit Glossar verlinken“* beim Anlegen eines neuen Begriffs – hier wird bei aktiver Kontext-Option auch der umgebende Eintragstext berücksichtigt.
 - **Unbekannte `?Begriffe` in Hauptansicht & Suche**: Beim Antippen eines noch nicht im Glossar vorhandenen `?Begriffs` kann im Erstellungsdialog ebenfalls **„Mit Gemini vorschlagen“** genutzt werden.
+- **Browser-Glossar im Web-Client (`web/`)**: Bei aktivem **Lokalen Webserver** steht im Glossar-Editor des Browsers ebenfalls der Button **„✨ Mit Gemini vorschlagen“** bereit (inkl. umgebendem Eintragskontext beim Klick auf einen `?Begriff` und Herkunfts-Badge **„Gemini Cloud“** / **„Gemini Nano (Offline)“**). Der Proxy lässt sich in den Android-Einstellungen unter **„Lokaler Webserver“ → „Gemini über Webserver erlauben“** jederzeit aktivieren oder deaktivieren.
 
 ---
 
@@ -89,7 +90,7 @@ Die konfigurierte Gemini-Anbindung wird an drei weiteren Stellen wiederverwendet
 
 - **Cloud-Modus / Auto mit API-Key:** Der markierte Text, dein konfigurierter System-Prompt und (falls aktiviert) der kurze Kontextausschnitt (±150 Zeichen) werden direkt per HTTPS an die Google Gemini API (`generativelanguage.googleapis.com`) gesendet. Es wird niemals der komplette Tagebucheintrag oder dein gesamtes Tagebuch übertragen.
 - **On-Device-Modus:** Die Verarbeitung findet komplett lokal über Android AICore / Gemini Nano statt; es verlassen keine Inhalte das Gerät.
-- **Sicherheit des API-Keys:** Der Gemini-API-Key wird verschlüsselt (AES-256-GCM über den Android Keystore) in einer separaten Preference-Datei gespeichert, die explizit vom Cloud-Backup und Geräte-Transfer ausgeschlossen ist.
+- **Sicherheit des API-Keys:** Der Gemini-API-Key wird verschlüsselt (AES-256-GCM über den Android Keystore) in einer separaten Preference-Datei gespeichert, die explizit vom Cloud-Backup und Geräte-Transfer ausgeschlossen ist. Auch bei Nutzung des Web-Clients bleibt der API-Key vollständig auf dem Smartphone – der Browser ruft lediglich den lokalen Proxy-Endpunkt `POST /gemini/describe` auf.
 
 ---
 
@@ -101,7 +102,10 @@ Die konfigurierte Gemini-Anbindung wird an drei weiteren Stellen wiederverwendet
 flowchart TD
     UI["EditEntryActivity (TopAppBar ✨)"] -->|requestGeminiDescription| VM["EditEntryViewModel"]
     GL["Glossar-Dialoge (Glossary / Main / Search / EditEntry)"] -->|generateGlossarySuggestion| GEN["HybridGeminiDescriptionGenerator"]
-    VM -->|liest Provider, Key, Kontext-Flag, Prompt| SR["SettingsRepository"]
+    WEB["Web-Client (web/script.js)"] -->|"POST /gemini/describe"| WS["WebServer (Ktor :8080)"]
+    WS -->|prüft Proxy-Toggle & Kontext-Flag| SR["SettingsRepository"]
+    WS --> GEN
+    VM -->|liest Provider, Key, Kontext-Flag, Prompt| SR
     SR -->|verschlüsselter API-Key| KS["SecureApiKeyStore (Android Keystore AES-256-GCM)"]
     VM -->|Kontext ±150 Zeichen + System-Prompt| PB["GeminiPromptBuilder"]
     VM --> GEN
@@ -128,14 +132,16 @@ flowchart TD
 | Editor-Logik & Zustand | [`EditEntryViewModel.kt`](../app/src/main/java/com/example/voicejournal/EditEntryViewModel.kt) | Verwaltet `GeminiDescriptionUiState`, Coroutine-Jobs, intelligentes Einfügen (`insertDescriptionAtSelection`, `insertDescriptionAfterRange`), `saveGeminiDescriptionToGlossaryAndLink()` und `onCleared()`-Cleanup. |
 | Editor-UI | [`EditEntryActivity.kt`](../app/src/main/java/com/example/voicejournal/EditEntryActivity.kt) | Zeigt das ✨-Icon in der `TopAppBar`, bindet `GeminiDescriptionBottomSheet` und `GeminiPlacementBanner` sowie Clipboard/Toasts an. |
 | UI-Komponenten | [`GeminiDescriptionComponents.kt`](../app/src/main/java/com/example/voicejournal/ui/components/GeminiDescriptionComponents.kt) | Implementiert `GeminiDescriptionBottomSheet`, `GeminiPlacementBanner` und das Fehler-Mapping (`geminiErrorMessage(...)`). |
-| Einstellungen (Daten) | [`SettingsRepository.kt`](../app/src/main/java/com/example/voicejournal/data/SettingsRepository.kt) | Persistiert `gemini_provider`, `gemini_include_context` und `gemini_system_prompt` als `StateFlow`s und delegiert den API-Key an `SecureApiKeyStore`. |
+| Einstellungen (Daten) | [`SettingsRepository.kt`](../app/src/main/java/com/example/voicejournal/data/SettingsRepository.kt) | Persistiert `gemini_provider`, `gemini_include_context`, `gemini_system_prompt` und `webserver_gemini_proxy_enabled` als `StateFlow`s und delegiert den API-Key an `SecureApiKeyStore`. |
 | Verschlüsselung | [`SecureApiKeyStore.kt`](../app/src/main/java/com/example/voicejournal/util/SecureApiKeyStore.kt) | Verschlüsselt und liest `encrypted_gemini_api_key` per AES-256-GCM (`AndroidKeyStore`) in `voice_journal_secure_prefs`. |
 | Backup-Ausschluss | [`backup_rules.xml`](../app/src/main/res/xml/backup_rules.xml) & [`data_extraction_rules.xml`](../app/src/main/res/xml/data_extraction_rules.xml) | Schließt `voice_journal_secure_prefs.xml` vom Android Auto-Backup und Device-Transfer aus. |
-| Einstellungen (ViewModel & UI) | [`SettingsViewModel.kt`](../app/src/main/java/com/example/voicejournal/SettingsViewModel.kt), [`SettingsActivity.kt`](../app/src/main/java/com/example/voicejournal/SettingsActivity.kt), [`SettingsScreen.kt`](../app/src/main/java/com/example/voicejournal/ui/screens/SettingsScreen.kt) | Steuert `MlKitModelStateController` für Gemini Nano, Modus-Segmente, API-Key-Eingabe, Kontext-Switch und `SystemPromptBottomSheet`. |
-| Dependency Injection | [`Injector.kt`](../app/src/main/java/com/example/voicejournal/di/Injector.kt) | Stellt `provideGeminiDescriptionGenerator(): GeminiDescriptionGenerator` für alle ViewModels bereit. |
+| Einstellungen (ViewModel & UI) | [`SettingsViewModel.kt`](../app/src/main/java/com/example/voicejournal/SettingsViewModel.kt), [`SettingsActivity.kt`](../app/src/main/java/com/example/voicejournal/SettingsActivity.kt), [`SettingsScreen.kt`](../app/src/main/java/com/example/voicejournal/ui/screens/SettingsScreen.kt) | Steuert `MlKitModelStateController` für Gemini Nano, Modus-Segmente, API-Key-Eingabe, Kontext-Switch, `SystemPromptBottomSheet` sowie den Webserver-Proxy-Schalter. |
+| Dependency Injection | [`Injector.kt`](../app/src/main/java/com/example/voicejournal/di/Injector.kt) | Stellt `provideGeminiDescriptionGenerator(): GeminiDescriptionGenerator` für alle ViewModels und `WebServerService` bereit. |
 | Glossar-Integration | [`GlossaryViewModel.kt`](../app/src/main/java/com/example/voicejournal/GlossaryViewModel.kt), [`MainViewModel.kt`](../app/src/main/java/com/example/voicejournal/MainViewModel.kt), [`SearchViewModel.kt`](../app/src/main/java/com/example/voicejournal/ui/screens/search/SearchViewModel.kt) | Nutzen `GeminiDescriptionGenerator` für die Aktion *„Mit Gemini vorschlagen“* in Glossar-Editoren und `?Begriff`-Sheets. |
+| Lokaler Webserver & OpenAPI | [`WebServer.kt`](../app/src/main/java/com/example/voicejournal/WebServer.kt), [`WebServerService.kt`](../app/src/main/java/com/example/voicejournal/WebServerService.kt), [`JournalEntryDto.kt`](../app/src/main/java/com/example/voicejournal/data/JournalEntryDto.kt), [`openapi.yaml`](../api/openapi.yaml) | Stellt den optionalen Proxy-Endpunkt `POST /gemini/describe` inkl. `GeminiDescribeRequestDto`, `GeminiDescribeResponseDto`, `GeminiErrorResponseDto` und Ressourcen-Cleanup bei `stop()` bereit. |
+| Web-Client | [`api-client.js`](../web/api-client.js), [`api-types.d.ts`](../web/api-types.d.ts), [`script.js`](../web/script.js), [`style.css`](../web/style.css) | Typisierte Methode `describeWithGemini(...)`, Kontext-Extraktion (`extractSurroundingContext`), Button **„✨ Mit Gemini vorschlagen“** im Glossar-Editor-Modal, Herkunfts-Badge, `AbortController`-Abbruch und Fehler-Mapping. |
 | Ressourcen & Gradle | [`values-de/strings.xml`](../app/src/main/res/values-de/strings.xml), [`values/strings.xml`](../app/src/main/res/values/strings.xml), [`libs.versions.toml`](../gradle/libs.versions.toml), [`app/build.gradle.kts`](../app/build.gradle.kts) | Lokalisierte Texte (DE/EN) und Abhängigkeit `com.google.mlkit:genai-prompt:1.0.0-beta5`. |
-| Unit-Tests | [`GeminiDescriptionTest.kt`](../app/src/test/java/com/example/voicejournal/GeminiDescriptionTest.kt) | 21 JVM-Unit-Tests für Prompt-Bau, Sanitizer, HTTP-Parsing/Fehler-Mapping, Hybrid-Routing und Einfügelogik. |
+| Unit-Tests | [`GeminiDescriptionTest.kt`](../app/src/test/java/com/example/voicejournal/GeminiDescriptionTest.kt), [`WebServerContractTest.kt`](../app/src/test/java/com/example/voicejournal/WebServerContractTest.kt) | JVM-Unit-Tests für Prompt-Bau, Sanitizer, HTTP-Parsing/Fehler-Mapping, Hybrid-Routing, Einfügelogik sowie den OpenAPI-/Ktor-Vertrag von `POST /gemini/describe`. |
 
 ---
 
@@ -192,12 +198,31 @@ Wichtige Detailabsicherungen in [`EditEntryViewModel.kt`](../app/src/main/java/c
 
 ---
 
+### Webserver-Proxy (`POST /gemini/describe`) & Web-Client
+
+Der lokale Ktor-Webserver ([`WebServer.kt`](../app/src/main/java/com/example/voicejournal/WebServer.kt)) stellt den Endpunkt `POST /gemini/describe` bereit, über den der Browser-Client (`web/`) Gemini-Erklärungen anfordern kann, ohne dass der API-Key jemals das Smartphone verlässt:
+
+- **Opt-out-Steuerung:** Über `SettingsRepository.KEY_WEBSERVER_GEMINI_PROXY_ENABLED` (Standard `true`, umschaltbar im Bereich **„Lokaler Webserver“** in [`SettingsScreen.kt`](../app/src/main/java/com/example/voicejournal/ui/screens/SettingsScreen.kt)) lässt sich der Proxy gezielt deaktivieren; in diesem Fall antwortet der Server mit `403 Forbidden` (`errorKind = "PROXY_DISABLED"`).
+- **Datenschutz & Eingabegrenzen:** Der Endpunkt respektiert `SettingsRepository.geminiIncludeContext` – ist das Flag deaktiviert, wird ein vom Browser übermitteltes `surroundingContext`-Feld serverseitig verworfen (`null`). Zudem werden `text` (max. 500 Zeichen) und `surroundingContext` (max. 600 Zeichen) getrimmt und begrenzt.
+- **DTOs & HTTP-Statuscodes (`api/openapi.yaml`):**
+  - Request: `GeminiDescribeRequestDto(text, surroundingContext?)`
+  - `200 OK`: `GeminiDescribeResponseDto(description, source)` mit `source` ∈ `{ "CLOUD", "ON_DEVICE" }`
+  - `400 Bad Request`: `GeminiErrorResponseDto` (`INVALID_REQUEST`, `EMPTY_SELECTION`)
+  - `403 Forbidden`: `GeminiErrorResponseDto` (`PROXY_DISABLED`)
+  - `429 Too Many Requests`: `GeminiErrorResponseDto` (`RATE_LIMITED`, `ON_DEVICE_QUOTA_EXCEEDED`)
+  - `502 Bad Gateway`: `GeminiErrorResponseDto` (`NETWORK_ERROR`, `EMPTY_RESPONSE`, `GENERIC`)
+  - `503 Service Unavailable`: `GeminiErrorResponseDto` (`MISSING_API_KEY`, `INVALID_API_KEY`, `ON_DEVICE_UNAVAILABLE`, `ON_DEVICE_DOWNLOADABLE`, `ON_DEVICE_DOWNLOADING`)
+- **Lifecycle & Abbruch:** `WebServer.stop()` ruft `descriptionGenerator?.close()` auf, damit AICore-Ressourcen sauber freigegeben werden. Im Browser verwaltet [`web/script.js`](../web/script.js) einen `AbortController`, sodass laufende Anfragen beim Schließen oder Wechseln des Glossar-Modals sofort abgebrochen werden.
+
+---
+
 ### Tests ausführen
 
 Die Kernlogik ist über Interfaces von Android/Room/AICore entkoppelt und lässt sich als schnelle lokale JVM-Unit-Tests ausführen:
 
 ```bash
 ./gradlew :app:testDebugUnitTest --tests "com.example.voicejournal.GeminiDescriptionTest"
+./gradlew :app:testDebugUnitTest --tests "com.example.voicejournal.WebServerContractTest"
 ```
 
 Abgedeckt sind u. a.:
@@ -207,11 +232,13 @@ Abgedeckt sind u. a.:
 - Alle Routing-Pfade von `HybridGeminiDescriptionGenerator` (`AUTO` Cloud-first + Fallback + Ohne Key, `ON_DEVICE`, `CLOUD`)
 - Intelligentes Einfügen (`insertDescriptionAtSelection`, `insertDescriptionAfterRange`) inkl. Rückwärtsauswahl und Satzzeichen
 - Parsing von `GeminiProvider.fromPrefValue(...)`
+- OpenAPI-Schema-Parität (`GeminiDescribeRequestDto`, `GeminiDescribeResponseDto`, `GeminiErrorResponseDto`), Proxy-Toggle (`403`) sowie Erfolgs- und Fehler-Statuscodes von `POST /gemini/describe`
 
-Für die gesamte Unit-Test-Suite des Projekts:
+Für die gesamte Unit-Test-Suite des Projekts und die TypeScript-Prüfung im Web-Client:
 
 ```bash
 ./gradlew :app:testDebugUnitTest
+cd web && npm run check
 ```
 
 ---
@@ -223,4 +250,3 @@ Für die gesamte Unit-Test-Suite des Projekts:
 3. **Konfigurierbares Cloud-Modell in den Einstellungen:** Aktuell ist `HttpGeminiDescriptionClient.DEFAULT_MODEL` fest auf `gemini-2.5-flash` gesetzt. Eine optionale Auswahl (z. B. `gemini-2.5-flash-lite` für besonders schnelle/günstige Antworten vs. `gemini-2.5-flash`) über `SettingsRepository` wäre minimalinvasiv ergänzbar.
 4. **Rückgängig-Snackbar nach dem Einfügen:** Nach *„Hinter Markierung einfügen“* oder *„Hier einfügen“* statt eines reinen `Toast` eine Material-3-`Snackbar` mit **„Rückgängig“**-Aktion anzeigen, die den vorherigen `TextFieldValue`-Zustand in `EditEntryViewModel` wiederherstellt.
 5. **Vorwärmen von Gemini Nano (`warmup()`):** `DefaultMlKitPromptClient.warmup()` ist bereits implementiert. Bei aktiviertem `ON_DEVICE`-Modus ließe sich beim Öffnen von `EditEntryActivity` optional ein asynchrones Vorwärmen anstoßen, um die Latenz der ersten Offline-Anfrage zu reduzieren.
-6. **Integration in die Web-Oberfläche (`web/`):** Falls der lokale Webserver (`WebServer.kt`) künftig einen optionalen Proxy-Endpunkt für Gemini-Anfragen anbietet, ließe sich **„Mit Gemini vorschlagen“** auch direkt im Browser-Glossar (`web/script.js`) nutzen, ohne den API-Key an den Browser auszuliefern.

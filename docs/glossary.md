@@ -79,8 +79,8 @@ Im Eintragseditor ([`EditEntryActivity`](../app/src/main/java/com/example/voicej
 - **`.vj`-Export & Import:** Beim Teilen ausgewählter Einträge als `.vj`-Datei werden alle in diesen Einträgen referenzierten Glossar-Einträge automatisch mitverpackt. Beim Import (`ImportActivity`) zeigt ein Banner die enthaltenen Glossar-Begriffe an; werden Einträge vor dem Import weggewischt, werden nur noch die tatsächlich referenzierten Begriffe importiert.
 - **Voll-Backup (JSON V3):** Exportiert alle Glossar-Einträge im Feld `glossary` und führt sie beim Wiederherstellen verlustfrei zusammen (Aliase werden vereinigt; ältere Backups ohne `glossary`-Feld bleiben vollständig kompatibel).
 - **Web-Client (`web/`):**
-  - Über das **Buch-Symbol** oben rechts lässt sich das komplette Glossar durchsuchen, anlegen, bearbeiten und löschen.
-  - `?Begriffe` in Einträgen sind auch im Browser klickbar (bekannt blau unterstrichen, unbekannt orange gestrichelt) und unterstützen Nachschlagen, Querverweise, Neuanlage, Alias-Verknüpfung sowie Sprung in die Web-Suche.
+  - Über das **Buch-Symbol** oben rechts lässt sich das komplette Glossar durchsuchen, anlegen, bearbeiten (inkl. **„✨ Mit Gemini vorschlagen“** über den lokalen Webserver-Proxy, ohne den API-Key an den Browser weiterzugeben) und löschen.
+  - `?Begriffe` in Einträgen sind auch im Browser klickbar (bekannt blau unterstrichen, unbekannt orange gestrichelt) und unterstützen Nachschlagen, Querverweise, Neuanlage (mit umgebendem Eintragskontext für Gemini-Vorschläge), Alias-Verknüpfung sowie Sprung in die Web-Suche.
 
 ---
 
@@ -199,6 +199,7 @@ In [`WebServer.kt`](../app/src/main/java/com/example/voicejournal/WebServer.kt) 
 | `POST /glossary` | Legt einen neuen Glossar-Eintrag an (oder führt bei identischem `normalizedTerm` ein Upsert durch). | `201`, `400` |
 | `PUT /glossary/{id}` | Aktualisiert Begriff, Aliase und Erklärung eines bestehenden Eintrags. | `200`, `400`, `404` |
 | `DELETE /glossary/{id}` | Löscht einen Glossar-Eintrag dauerhaft (Eintragstexte bleiben unverändert). | `204`, `400`, `404` |
+| `POST /gemini/describe` | Optionaler Proxy-Endpunkt für Gemini-Erklärungsvorschläge im Browser-Glossar (nutzt die Gemini-Einstellungen der Android-App ohne API-Key-Weitergabe). | `200`, `400`, `403`, `429`, `502`, `503` |
 
 Nach Änderungen an `WebServer.kt`, `JournalEntryDto.kt` oder `api/openapi.yaml` müssen stets beide Vertragstests grün sein (Android-Vertragstest + TypeScript-Sync im Web-Client).
 

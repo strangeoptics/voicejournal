@@ -259,6 +259,8 @@
     <string name="settings_webserver_running">Running · Port 8080</string>
     <string name="settings_webserver_copy_url">Copy address</string>
     <string name="settings_webserver_url_copied">Copied %1$s</string>
+    <string name="settings_webserver_gemini_proxy_title">Allow Gemini via web server</string>
+    <string name="settings_webserver_gemini_proxy_subtitle">Enables AI suggestions in the web glossary without sharing your API key</string>
 
     <string name="settings_developer_mode_title">Developer Mode</string>
     <string name="settings_developer_mode_subtitle">Shows test data and debug options in the menu</string>

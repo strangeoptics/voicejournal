@@ -80,3 +80,21 @@ data class UpsertGlossaryEntryDto(
     val aliases: String = "",
     val description: String
 )
+
+@Serializable
+data class GeminiDescribeRequestDto(
+    val text: String,
+    val surroundingContext: String? = null
+)
+
+@Serializable
+data class GeminiDescribeResponseDto(
+    val description: String,
+    val source: String
+)
+
+@Serializable
+data class GeminiErrorResponseDto(
+    val errorKind: String,
+    val message: String
+)

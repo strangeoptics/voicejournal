@@ -29,7 +29,13 @@ class WebServerService : Service() {
     override fun onCreate() {
         super.onCreate()
         val repository = Injector.provideJournalRepository(applicationContext)
-        webServer = WebServer(repository)
+        val settingsRepository = Injector.provideSettingsRepository(applicationContext)
+        val descriptionGenerator = Injector.provideGeminiDescriptionGenerator()
+        webServer = WebServer(
+            repository = repository,
+            settingsRepository = settingsRepository,
+            descriptionGenerator = descriptionGenerator
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

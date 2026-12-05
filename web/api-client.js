@@ -9,6 +9,9 @@
  * @typedef {import('./api-types.d.ts').components['schemas']['CreateJournalEntryDto']} CreateJournalEntryDto
  * @typedef {import('./api-types.d.ts').components['schemas']['GlossaryEntryDto']} GlossaryEntryDto
  * @typedef {import('./api-types.d.ts').components['schemas']['UpsertGlossaryEntryDto']} UpsertGlossaryEntryDto
+ * @typedef {import('./api-types.d.ts').components['schemas']['GeminiDescribeRequestDto']} GeminiDescribeRequestDto
+ * @typedef {import('./api-types.d.ts').components['schemas']['GeminiDescribeResponseDto']} GeminiDescribeResponseDto
+ * @typedef {import('./api-types.d.ts').components['schemas']['GeminiErrorResponseDto']} GeminiErrorResponseDto
  */
 
 /** Matches `WebServer.DEFAULT_PAGE_SIZE` and `PageSizeParam.default` in `api/openapi.yaml`. */
@@ -44,12 +47,17 @@ class ApiHttpError extends Error {
     /**
      * @param {number} status
      * @param {string} [detail]
+     * @param {string | null} [errorKind]
      */
-    constructor(status, detail) {
+    constructor(status, detail, errorKind = null) {
         super(detail ? `HTTP error! status: ${status} (${detail})` : `HTTP error! status: ${status}`);
         this.name = 'ApiHttpError';
         /** @type {number} */
         this.status = status;
+        /** @type {string} */
+        this.detail = detail || '';
+        /** @type {string | null} */
+        this.errorKind = errorKind;
     }
 }
 
@@ -59,12 +67,26 @@ class ApiHttpError extends Error {
  */
 async function createHttpError(response) {
     let detail = '';
+    /** @type {string | null} */
+    let errorKind = null;
     try {
-        detail = (await response.text()).trim();
+        const rawText = (await response.text()).trim();
+        detail = rawText;
+        if (rawText.startsWith('{')) {
+            const parsed = JSON.parse(rawText);
+            if (parsed && typeof parsed === 'object') {
+                if (typeof parsed.errorKind === 'string' && parsed.errorKind.trim()) {
+                    errorKind = parsed.errorKind.trim();
+                }
+                if (typeof parsed.message === 'string' && parsed.message.trim()) {
+                    detail = parsed.message.trim();
+                }
+            }
+        }
     } catch {
-        // Ignore body read failures
+        // Ignore body read or JSON parse failures
     }
-    return new ApiHttpError(response.status, detail);
+    return new ApiHttpError(response.status, detail, errorKind);
 }
 
 class VoiceJournalApiClient {
@@ -331,5 +353,26 @@ class VoiceJournalApiClient {
         if (!response.ok) {
             throw await createHttpError(response);
         }
+    }
+
+    /**
+     * POST /gemini/describe
+     * @param {GeminiDescribeRequestDto} payload
+     * @param {AbortSignal} [signal]
+     * @returns {Promise<GeminiDescribeResponseDto>}
+     */
+    async describeWithGemini(payload, signal) {
+        const response = await fetch(`${this.baseUrl}/gemini/describe`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload),
+            signal
+        });
+        if (!response.ok) {
+            throw await createHttpError(response);
+        }
+        return /** @type {Promise<GeminiDescribeResponseDto>} */ (response.json());
     }
 }

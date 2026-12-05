@@ -30,6 +30,7 @@ class SettingsRepository(
         const val KEY_SILENCE_TIME_REQUIRED = "silence_time_required"
         const val KEY_TRUNCATION_LENGTH = "truncation_length"
         const val KEY_WEBSERVER_ENABLED = "webserver_enabled"
+        const val KEY_WEBSERVER_GEMINI_PROXY_ENABLED = "webserver_gemini_proxy_enabled"
         const val KEY_DEVELOPER_MODE_ENABLED = "developer_mode_enabled"
         const val KEY_SHOW_CATEGORY_TAGS = "show_category_tags"
         const val KEY_QS_TILE_ADDED = "qs_tile_added"
@@ -55,6 +56,11 @@ class SettingsRepository(
         sharedPreferences.getBoolean(KEY_WEBSERVER_ENABLED, false)
     )
     val isWebServerEnabled: StateFlow<Boolean> = _isWebServerEnabled.asStateFlow()
+
+    private val _isWebServerGeminiProxyEnabled = MutableStateFlow(
+        sharedPreferences.getBoolean(KEY_WEBSERVER_GEMINI_PROXY_ENABLED, true)
+    )
+    val isWebServerGeminiProxyEnabled: StateFlow<Boolean> = _isWebServerGeminiProxyEnabled.asStateFlow()
 
     private val _gpsIntervalMinutes = MutableStateFlow(
         sharedPreferences.getInt(KEY_GPS_INTERVAL_MINUTES, DEFAULT_GPS_INTERVAL_MINUTES)
@@ -127,6 +133,7 @@ class SettingsRepository(
         when (key) {
             KEY_GPS_TRACKING_ENABLED -> _isGpsTrackingEnabled.value = prefs.getBoolean(key, false)
             KEY_WEBSERVER_ENABLED -> _isWebServerEnabled.value = prefs.getBoolean(key, false)
+            KEY_WEBSERVER_GEMINI_PROXY_ENABLED -> _isWebServerGeminiProxyEnabled.value = prefs.getBoolean(key, true)
             KEY_GPS_INTERVAL_MINUTES -> {
                 _gpsIntervalMinutes.value = prefs.getInt(key, DEFAULT_GPS_INTERVAL_MINUTES)
                     .coerceIn(MIN_GPS_INTERVAL_MINUTES, MAX_GPS_INTERVAL_MINUTES)
@@ -194,6 +201,11 @@ class SettingsRepository(
     fun setWebServerEnabled(enabled: Boolean) {
         _isWebServerEnabled.value = enabled
         sharedPreferences.edit { putBoolean(KEY_WEBSERVER_ENABLED, enabled) }
+    }
+
+    fun setWebServerGeminiProxyEnabled(enabled: Boolean) {
+        _isWebServerGeminiProxyEnabled.value = enabled
+        sharedPreferences.edit { putBoolean(KEY_WEBSERVER_GEMINI_PROXY_ENABLED, enabled) }
     }
 
     fun setGpsIntervalMinutes(minutes: Int): Int {

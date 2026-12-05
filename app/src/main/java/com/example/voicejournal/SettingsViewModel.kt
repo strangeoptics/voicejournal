@@ -193,6 +193,7 @@ class SettingsViewModel(
 
     val isGpsTrackingEnabled: StateFlow<Boolean> = settingsRepository.isGpsTrackingEnabled
     val isWebServerEnabled: StateFlow<Boolean> = settingsRepository.isWebServerEnabled
+    val isWebServerGeminiProxyEnabled: StateFlow<Boolean> = settingsRepository.isWebServerGeminiProxyEnabled
     val gpsInterval: StateFlow<Int> = settingsRepository.gpsIntervalMinutes
     val speechService: StateFlow<SpeechService> = settingsRepository.speechService
     val googleCloudApiKey: StateFlow<String> = settingsRepository.googleCloudApiKey
@@ -246,6 +247,10 @@ class SettingsViewModel(
         } else {
             WebServerService.stop(applicationContext)
         }
+    }
+
+    fun saveWebServerGeminiProxyEnabled(isEnabled: Boolean) {
+        settingsRepository.setWebServerGeminiProxyEnabled(isEnabled)
     }
 
     fun saveGpsInterval(interval: Int) {

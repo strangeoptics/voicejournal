@@ -259,6 +259,8 @@
     <string name="settings_webserver_running">Aktiv · Port 8080</string>
     <string name="settings_webserver_copy_url">Adresse kopieren</string>
     <string name="settings_webserver_url_copied">%1$s kopiert</string>
+    <string name="settings_webserver_gemini_proxy_title">Gemini über Webserver erlauben</string>
+    <string name="settings_webserver_gemini_proxy_subtitle">Ermöglicht KI-Vorschläge im Web-Glossar, ohne den API-Key weiterzugeben</string>
 
     <string name="settings_developer_mode_title">Entwicklermodus</string>
     <string name="settings_developer_mode_subtitle">Zeigt Testdaten- und Debug-Optionen im Menü</string>

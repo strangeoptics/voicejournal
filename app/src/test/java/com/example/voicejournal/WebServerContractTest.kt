@@ -4,12 +4,18 @@ import com.example.voicejournal.data.Category
 import com.example.voicejournal.data.CategoryDto
 import com.example.voicejournal.data.CreateJournalEntryDto
 import com.example.voicejournal.data.EntryWithCategories
+import com.example.voicejournal.data.GeminiDescribeRequestDto
+import com.example.voicejournal.data.GeminiDescribeResponseDto
+import com.example.voicejournal.data.GeminiErrorResponseDto
 import com.example.voicejournal.data.GlossaryEntry
 import com.example.voicejournal.data.GlossaryEntryDto
 import com.example.voicejournal.data.GlossaryUtils
 import com.example.voicejournal.data.JournalEntry
 import com.example.voicejournal.data.JournalEntryDto
 import com.example.voicejournal.data.UpsertGlossaryEntryDto
+import com.example.voicejournal.util.DescriptionSource
+import com.example.voicejournal.util.GeminiDescriptionResult
+import com.example.voicejournal.util.GeminiErrorKind
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -72,6 +78,21 @@ class WebServerContractTest {
             schemaName = "UpsertGlossaryEntryDto",
             descriptor = UpsertGlossaryEntryDto.serializer().descriptor
         )
+        assertDtoMatchesOpenApiSchema(
+            yamlLines = yamlLines,
+            schemaName = "GeminiDescribeRequestDto",
+            descriptor = GeminiDescribeRequestDto.serializer().descriptor
+        )
+        assertDtoMatchesOpenApiSchema(
+            yamlLines = yamlLines,
+            schemaName = "GeminiDescribeResponseDto",
+            descriptor = GeminiDescribeResponseDto.serializer().descriptor
+        )
+        assertDtoMatchesOpenApiSchema(
+            yamlLines = yamlLines,
+            schemaName = "GeminiErrorResponseDto",
+            descriptor = GeminiErrorResponseDto.serializer().descriptor
+        )
     }
 
     @Test
@@ -95,7 +116,8 @@ class WebServerContractTest {
             "/journalentries/{id}" to setOf("get", "put", "delete"),
             "/journalentries/{id}/restore" to setOf("post"),
             "/glossary" to setOf("get", "post"),
-            "/glossary/{id}" to setOf("get", "put", "delete")
+            "/glossary/{id}" to setOf("get", "put", "delete"),
+            "/gemini/describe" to setOf("post")
         )
         assertEquals(expectedPaths, parseOpenApiPaths(yamlLines))
     }
@@ -457,6 +479,130 @@ class WebServerContractTest {
         assertEquals(HttpStatusCode.NotFound, client.get("/glossary/${createdDto.id}").status)
     }
 
+    @Test
+    fun postGeminiDescribe_proxiesSuggestionsAndMapsErrorsMatchingOpenApiContract() = testApplication {
+        val yamlLines = resolveOpenApiFile().readLines()
+        val expectedResponseKeys = parseSchemaProperties(yamlLines, "GeminiDescribeResponseDto")
+        val expectedErrorKeys = parseSchemaProperties(yamlLines, "GeminiErrorResponseDto")
+        val fakeDataSource = FakeWebServerDataSource()
+
+        application {
+            configureWebServerApi(fakeDataSource)
+        }
+
+        // Disabled proxy returns 403 Forbidden with PROXY_DISABLED
+        fakeDataSource.geminiProxyEnabled = false
+        val disabledResponse = client.post("/gemini/describe") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    GeminiDescribeRequestDto.serializer(),
+                    GeminiDescribeRequestDto(text = "Kardiologe")
+                )
+            )
+        }
+        assertEquals(HttpStatusCode.Forbidden, disabledResponse.status)
+        val disabledJson = json.parseToJsonElement(disabledResponse.bodyAsText()).jsonObject
+        assertEquals(expectedErrorKeys, disabledJson.keys)
+        val disabledDto = json.decodeFromString(GeminiErrorResponseDto.serializer(), disabledResponse.bodyAsText())
+        assertEquals("PROXY_DISABLED", disabledDto.errorKind)
+
+        // Re-enable proxy
+        fakeDataSource.geminiProxyEnabled = true
+
+        // Malformed payload returns 400 Bad Request
+        val malformedResponse = client.post("/gemini/describe") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"unexpected":123}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, malformedResponse.status)
+        val malformedDto = json.decodeFromString(GeminiErrorResponseDto.serializer(), malformedResponse.bodyAsText())
+        assertEquals("INVALID_REQUEST", malformedDto.errorKind)
+
+        // Blank text returns 400 Bad Request with EMPTY_SELECTION
+        val blankResponse = client.post("/gemini/describe") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"text":"   "}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, blankResponse.status)
+        val blankDto = json.decodeFromString(GeminiErrorResponseDto.serializer(), blankResponse.bodyAsText())
+        assertEquals(GeminiErrorKind.EMPTY_SELECTION.name, blankDto.errorKind)
+
+        // Successful CLOUD description
+        fakeDataSource.nextGeminiResult = GeminiDescriptionResult.Success(
+            text = "Ein Kardiologe ist ein Facharzt für Herz- und Kreislauferkrankungen.",
+            source = DescriptionSource.CLOUD
+        )
+        val successResponse = client.post("/gemini/describe") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    GeminiDescribeRequestDto.serializer(),
+                    GeminiDescribeRequestDto(
+                        text = "  Kardiologe  ",
+                        surroundingContext = "Termin beim Kardiologen am Montag."
+                    )
+                )
+            )
+        }
+        assertEquals(HttpStatusCode.OK, successResponse.status)
+        val successBody = successResponse.bodyAsText()
+        assertEquals(expectedResponseKeys, json.parseToJsonElement(successBody).jsonObject.keys)
+        val successDto = json.decodeFromString(GeminiDescribeResponseDto.serializer(), successBody)
+        assertEquals("Ein Kardiologe ist ein Facharzt für Herz- und Kreislauferkrankungen.", successDto.description)
+        assertEquals("CLOUD", successDto.source)
+        assertEquals("Kardiologe", fakeDataSource.lastGeminiText)
+        assertEquals("Termin beim Kardiologen am Montag.", fakeDataSource.lastGeminiContext)
+
+        // Successful ON_DEVICE description
+        fakeDataSource.nextGeminiResult = GeminiDescriptionResult.Success(
+            text = "Chronisch-entzündliche Darmerkrankung.",
+            source = DescriptionSource.ON_DEVICE
+        )
+        val onDeviceResponse = client.post("/gemini/describe") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"text":"Morbus Crohn"}""")
+        }
+        assertEquals(HttpStatusCode.OK, onDeviceResponse.status)
+        val onDeviceDto = json.decodeFromString(GeminiDescribeResponseDto.serializer(), onDeviceResponse.bodyAsText())
+        assertEquals("ON_DEVICE", onDeviceDto.source)
+        assertNull(fakeDataSource.lastGeminiContext)
+
+        // Error mappings: 503 (MISSING_API_KEY), 429 (RATE_LIMITED), 502 (NETWORK_ERROR)
+        fakeDataSource.nextGeminiResult = GeminiDescriptionResult.Error(GeminiErrorKind.MISSING_API_KEY)
+        val missingKeyResp = client.post("/gemini/describe") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"text":"Kardiologe"}""")
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, missingKeyResp.status)
+        assertEquals(
+            GeminiErrorKind.MISSING_API_KEY.name,
+            json.decodeFromString(GeminiErrorResponseDto.serializer(), missingKeyResp.bodyAsText()).errorKind
+        )
+
+        fakeDataSource.nextGeminiResult = GeminiDescriptionResult.Error(GeminiErrorKind.RATE_LIMITED)
+        val rateLimitedResp = client.post("/gemini/describe") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"text":"Kardiologe"}""")
+        }
+        assertEquals(HttpStatusCode.TooManyRequests, rateLimitedResp.status)
+        assertEquals(
+            GeminiErrorKind.RATE_LIMITED.name,
+            json.decodeFromString(GeminiErrorResponseDto.serializer(), rateLimitedResp.bodyAsText()).errorKind
+        )
+
+        fakeDataSource.nextGeminiResult = GeminiDescriptionResult.Error(GeminiErrorKind.NETWORK_ERROR)
+        val networkErrResp = client.post("/gemini/describe") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"text":"Kardiologe"}""")
+        }
+        assertEquals(HttpStatusCode.BadGateway, networkErrResp.status)
+        assertEquals(
+            GeminiErrorKind.NETWORK_ERROR.name,
+            json.decodeFromString(GeminiErrorResponseDto.serializer(), networkErrResp.bodyAsText()).errorKind
+        )
+    }
+
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     private fun assertDtoMatchesOpenApiSchema(
         yamlLines: List<String>,
@@ -730,6 +876,25 @@ class WebServerContractTest {
 
         override suspend fun deleteGlossaryEntry(id: UUID) {
             glossary.remove(id)
+        }
+
+        var geminiProxyEnabled: Boolean = true
+        var lastGeminiText: String? = null
+        var lastGeminiContext: String? = null
+        var nextGeminiResult: GeminiDescriptionResult = GeminiDescriptionResult.Success(
+            text = "Standard-Testbeschreibung",
+            source = DescriptionSource.CLOUD
+        )
+
+        override fun isGeminiProxyEnabled(): Boolean = geminiProxyEnabled
+
+        override suspend fun describeWithGemini(
+            text: String,
+            surroundingContext: String?
+        ): GeminiDescriptionResult {
+            lastGeminiText = text
+            lastGeminiContext = surroundingContext
+            return nextGeminiResult
         }
     }
 }
